@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 本地运行时：llama.cpp 子进程隔离、启动就绪、流式转发、退出清理。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SDemo.ModelHost.LocalRuntimes</RootNamespace>
+    <AssemblyName>SDemo.ModelHost.LocalRuntimes</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SDemo.ModelHost.Contracts\SDemo.ModelHost.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

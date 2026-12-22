@@ -1,0 +1,14 @@
+{
+  "solution": {
+    "path": "SDemo.ModelHost.sln",
+    "projects": [
+      "src\\SDemo.ModelHost.Contracts\\SDemo.ModelHost.Contracts.csproj",
+      "src\\SDemo.ModelHost.Storage\\SDemo.ModelHost.Storage.csproj",
+      "src\\SDemo.ModelHost.Core\\SDemo.ModelHost.Core.csproj",
+      "src\\SDemo.ModelHost.LocalRuntimes\\SDemo.ModelHost.LocalRuntimes.csproj",
+      "src\\SDemo.ModelHost.CloudProviders\\SDemo.ModelHost.CloudProviders.csproj",
+      "src\\SDemo.ModelHost.Host\\SDemo.ModelHost.Host.csproj",
+      "tests\\SDemo.ModelHost.Tests\\SDemo.ModelHost.Tests.csproj"
+    ]
+  }
+}

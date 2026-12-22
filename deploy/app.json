@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "sdemo.modelhost",
+  "name": "模型网关",
+  "version": "0.1.0",
+  "executable": "payload\\SDemo.ModelHost.exe",
+  "arguments": [],
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "singleInstanceMutex": "SDemo.ModelHost",
+  "startupTimeoutMs": 8000,
+  "idleTimeoutMs": 300000,
+  "startup": "onDemand",
+  "minHostApiVersion": "1.0"
+}

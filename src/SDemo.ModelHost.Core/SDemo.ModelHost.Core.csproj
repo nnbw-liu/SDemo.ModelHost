@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 领域服务：token 签发、别名/ACL 解析、模型发现、密钥存储。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SDemo.ModelHost.Core</RootNamespace>
+    <AssemblyName>SDemo.ModelHost.Core</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SDemo.ModelHost.Contracts\SDemo.ModelHost.Contracts.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.Storage\SDemo.ModelHost.Storage.csproj" />
+  </ItemGroup>
+
+</Project>

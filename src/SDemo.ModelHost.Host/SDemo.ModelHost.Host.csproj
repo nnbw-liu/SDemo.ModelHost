@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 组合根：回环 HTTP 网关、运行期文件、token 分发、CLI、生命周期。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>SDemo.ModelHost.Host</RootNamespace>
+    <AssemblyName>SDemo.ModelHost</AssemblyName>
+    <Product>SDemo ModelHost</Product>
+    <AssemblyTitle>SDemo ModelHost</AssemblyTitle>
+    <Description>sdemo.modelhost · 统一模型能力网关</Description>
+    <Version>0.1.0</Version>
+    <FileVersion>0.1.0.0</FileVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SDemo.ModelHost.Contracts\SDemo.ModelHost.Contracts.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.Storage\SDemo.ModelHost.Storage.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.Core\SDemo.ModelHost.Core.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.LocalRuntimes\SDemo.ModelHost.LocalRuntimes.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.CloudProviders\SDemo.ModelHost.CloudProviders.csproj" />
+  </ItemGroup>
+
+</Project>

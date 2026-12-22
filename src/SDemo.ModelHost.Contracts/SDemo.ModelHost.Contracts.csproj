@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 契约层：线协议 DTO、错误码、目录约定、后端接口。纯 DTO，不含存储与实现。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SDemo.ModelHost.Contracts</RootNamespace>
+    <AssemblyName>SDemo.ModelHost.Contracts</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 持久化：SQLite。只做表 / SQL / 事务，不含领域规则。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SDemo.ModelHost.Storage</RootNamespace>
+    <AssemblyName>SDemo.ModelHost.Storage</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SDemo.ModelHost.Contracts\SDemo.ModelHost.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,63 @@
+# AGENTS · sdemo.modelhost 子仓
+
+> 路由文件。跨产品文档在 `../docs/`（相对本仓根）。
+
+## 职责
+
+统一模型能力网关（根级共享服务，与 `Kb/` 平级）：本地模型由它加载/推理，云端 Provider/Key 由它保存并转发；对外统一 OpenAI 兼容接口 + `/v1/ext/*`。应用只持 per-app token，不持模型凭证。
+
+- 设计：[../docs/model-host-design.md](../docs/model-host-design.md)
+- 线协议：[../docs/contracts/model-host-protocol.md](../docs/contracts/model-host-protocol.md)
+
+## 现状（2026-12-22）
+
+🚧 **M0 骨架已落地（构建 + 12 单测通过）**：
+- 回环 HTTP（仅 `127.0.0.1`，拒绝非回环 Host）；`/v1/health` 免鉴权，其余 `/v1/*` 校验 Bearer per-app token。
+- token 文件落 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost\tokens\<appId>.token`，DB 只存 SHA-256；`--issue-token` 轮换后旧 token 立即失效。
+- SQLite 存别名/ACL/Provider/审计；审计只记元数据，不记正文/Key；密钥 DPAPI 落 `secrets.dat`。
+- `GET /v1/models`（按 appId 过滤，带 `sdemo.capabilities/backend`）、`POST /v1/chat/completions`、`POST /v1/embeddings`。
+- 本地 llama.cpp：子进程隔离 + 指定设备 + 启动就绪 + 崩溃重启 + 退出清理；**同一二进制支持 OpenVINO（CPU/GPU/NPU，经 `GGML_OPENVINO_DEVICE` 选择）与 Vulkan（`--device Vulkan0`）**。
+- 云端：OpenAI 兼容转发，强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退。
+- 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase/tokenDirectory/modelHostProtocolVersion`）。
+- 未做：ASR/TTS、rerank、异步 jobs、非 OpenAI 云形状适配、管理 UI；详见 [docs/requirements.md](docs/requirements.md)。
+
+## 工程结构
+
+| 工程 | 职责 | 依赖 |
+| --- | --- | --- |
+| `src/SDemo.ModelHost.Contracts` | 协议常量/错误码/DTO/路径/后端接口 | — |
+| `src/SDemo.ModelHost.Storage` | SQLite schema 与仓储（token/provider/alias/ACL/audit） | Contracts + `Microsoft.Data.Sqlite` |
+| `src/SDemo.ModelHost.Core` | 鉴权、别名解析、ACL、模型发现、DPAPI 密钥、token 文件签发 | Contracts + Storage |
+| `src/SDemo.ModelHost.LocalRuntimes` | llama.cpp 子进程管理与转发 | Contracts |
+| `src/SDemo.ModelHost.CloudProviders` | OpenAI 兼容云端转发 | Contracts + Core |
+| `src/SDemo.ModelHost.Host` | 回环 HTTP、运行期文件、CLI、组合根 | 全部 |
+| `tests/SDemo.ModelHost.Tests` | 网关/token/ACL/审计/密钥测试 | 全部 |
+
+依赖方向单向：`Contracts ← Storage ← Core ← CloudProviders / Host`；`LocalRuntimes` 只依赖 `Contracts`。
+
+## 命令
+
+```powershell
+dotnet build SDemo.ModelHost.slnf -c Release
+dotnet test  tests\SDemo.ModelHost.Tests\SDemo.ModelHost.Tests.csproj -c Release
+
+pwsh tools\setup-llama-runtime.ps1   # 合并 OpenVINO + Vulkan 运行时到默认目录
+```
+
+## 铁律
+
+1. **只监听回环**；任何 `/v1/*` 不得绕过 per-app token，appId 只从 token 来，不接受自报。
+2. **不记正文/Key**：审计、日志、错误消息、`/v1/models` 不得出现 prompt/消息/音频/Key/敏感路径。
+3. **本地/云端不静默切换**；云端别名没有 `X-SDemo-Cloud-Consent: confirmed` 必须 403。
+4. **Key 只进 DPAPI `secrets.dat`**；SQLite 只存 secret 名。
+5. **契约改动先改主仓 `docs/contracts/model-host-protocol.md`**，再同步所有调用方。
+6. **本地引擎子进程隔离**：不把 llama.cpp 进程内嵌进 ModelHost 主进程。
+
+## 必读
+
+| 改什么 | 读 |
+| --- | --- |
+| 协议面 / 错误码 / 验收 | [../docs/contracts/model-host-protocol.md](../docs/contracts/model-host-protocol.md) |
+| 边界与目录 / 分期 | [../docs/model-host-design.md](../docs/model-host-design.md) |
+| M0 需求与待办 | [docs/requirements.md](docs/requirements.md) |
+| 使用说明 / 运行时合并 | [README.md](README.md) |

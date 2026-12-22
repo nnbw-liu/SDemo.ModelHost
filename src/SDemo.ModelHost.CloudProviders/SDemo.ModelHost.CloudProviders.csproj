@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 云端 Provider：OpenAI 兼容转发；非 OpenAI 形状适配后续在此扩展。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SDemo.ModelHost.CloudProviders</RootNamespace>
+    <AssemblyName>SDemo.ModelHost.CloudProviders</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SDemo.ModelHost.Contracts\SDemo.ModelHost.Contracts.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.Core\SDemo.ModelHost.Core.csproj" />
+  </ItemGroup>
+
+</Project>

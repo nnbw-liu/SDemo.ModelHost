@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+TestResults/
+*.user
+*.db
+*.db-shm
+*.db-wal
+*.log
+out/
+dist/
+runtimes/
+models/
+secrets.dat
+artifacts/
