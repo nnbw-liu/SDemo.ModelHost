@@ -293,6 +293,20 @@ ModelHostRuntimeFile.Write(
     runtimeToken,
     runtimeTokenFile);
 
+var adminUrl = server.BaseUrl + "/admin";
+Log($"管理台：{adminUrl}（管理员 token：--admin-token，文件 {ModelHostPaths.AdminTokenFile(options.LocalDataDirectory)}）");
+if (options.OpenAdmin)
+{
+    try
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(adminUrl) { UseShellExecute = true });
+    }
+    catch (Exception ex)
+    {
+        Log($"打开管理台失败：{ex.Message}");
+    }
+}
+
 using var stopped = new ManualResetEventSlim(false);
 Console.CancelKeyPress += (_, eventArgs) =>
 {
@@ -401,6 +415,8 @@ internal sealed class HostOptions
 
     public string? ModelUrl { get; private set; }
 
+    public bool OpenAdmin { get; private set; }
+
     public int ContextSize { get; private set; }
 
     public int GpuLayers { get; private set; } = 99;
@@ -474,6 +490,9 @@ internal sealed class HostOptions
                     break;
                 case "--admin-token":
                     options.PrintAdminToken = true;
+                    break;
+                case "--open-admin":
+                    options.OpenAdmin = true;
                     break;
                 case "--models":
                     options.ListModels = true;
@@ -618,6 +637,7 @@ internal sealed class HostOptions
               SDemo.ModelHost --list-jobs                 查看异步任务
               SDemo.ModelHost --verify-models             校验本地模型/mmproj/模型仓清单并计算 sha256
               SDemo.ModelHost --admin-token               打印管理员 token（管理台 /admin 用）
+              SDemo.ModelHost --open-admin                启动后自动用默认浏览器打开管理台
               SDemo.ModelHost --models                    列出模型仓清单
               SDemo.ModelHost --import-model <id> --file <文件> [--sha256 <hex>] [--url <url>]
                   [--mmproj-file <文件>] [--mmproj-sha256 <hex>]   导入模型到模型仓并写 sha256 清单

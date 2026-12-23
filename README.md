@@ -26,7 +26,8 @@
 - 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase`/`tokenDirectory`/`modelHostProtocolVersion`）
 - `volc-asr` 已支持 v3 WebSocket 二进制帧（`--provider-kind volc-asr`，`--base-url` 可填 `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` 或根域名）
 - 管理 CLI：`--list-audit [N]`、`--usage [days]`、`--list-jobs`、`--verify-models`（本地模型/mmproj/模型仓清单 sha256）、`--admin-token`、`--models`、`--import-model`、`--download-model`
-- 管理 Web UI：启动后打开 `http://127.0.0.1:<port>/admin`，粘贴管理员 token（`--admin-token` 打印，落 `%LOCALAPPDATA%\SDemo\ModelHost\admin.token`）；展示别名/ACL、模型仓清单、30 天用量、异步任务、最近审计
+- 管理 Web UI：启动后打开 `http://127.0.0.1:<port>/admin`（或 `SDemo.ModelHost --open-admin` 自动打开浏览器），粘贴管理员 token（`--admin-token` 打印，落 `%LOCALAPPDATA%\SDemo\ModelHost\admin.token`）；启动日志会同时输出管理台地址与 token 文件路径；展示别名/ACL、模型仓清单、30 天用量、异步任务、最近审计
+  - 说明：当前是回环浏览器管理台（内嵌在 Host），不是独立 WPF 桌面窗口；若需要桌面窗口 UI 可另加 `SDemo.ModelHost.Manager`
 - 本地模型仓：`%LOCALAPPDATA%\SDemo\ModelHost\models\models.json`（sha256/size/可选 url/mmproj）；`--import-model <id> --file <文件> [--sha256 ...] [--url ...] [--mmproj-file ...]` 导入并校验；`--download-model <id>` 按 url 下载到临时文件并校验 sha256 后落地
 
 ## 构建与测试
