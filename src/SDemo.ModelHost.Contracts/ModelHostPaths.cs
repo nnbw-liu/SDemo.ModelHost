@@ -19,6 +19,8 @@ public static class ModelHostPaths
 
     public static string SecretsFile(string localDataDirectory) => Path.Combine(localDataDirectory, "secrets.dat");
 
+    public static string AdminTokenFile(string localDataDirectory) => Path.Combine(localDataDirectory, "admin.token");
+
     public static string ModelsDirectory(string localDataDirectory) => Path.Combine(localDataDirectory, "models");
 
     public static string JobsDirectory(string localDataDirectory) => Path.Combine(localDataDirectory, "jobs");

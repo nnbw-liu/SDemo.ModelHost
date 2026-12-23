@@ -37,8 +37,10 @@ public sealed partial class ModelHostServer : IDisposable
         IBackendInvoker cloudBackend,
         Action<string>? log = null,
         LocalRequestScheduler? scheduler = null,
-        string? localDataDirectory = null)
+        string? localDataDirectory = null,
+        string? adminToken = null)
     {
+        _adminToken = adminToken;
         _service = service;
         _localBackend = localBackend;
         _cloudBackend = cloudBackend;
@@ -186,6 +188,12 @@ public sealed partial class ModelHostServer : IDisposable
                     protocolVersion = ModelHostConstants.ProtocolVersion,
                     uptimeSeconds = (int)(DateTimeOffset.UtcNow - _startedAt).TotalSeconds,
                 }).ConfigureAwait(false);
+                return;
+            }
+
+            if (path == "/admin" || path.StartsWith("/v1/admin/", StringComparison.Ordinal))
+            {
+                await HandleAdminAsync(request, response, path).ConfigureAwait(false);
                 return;
             }
 

@@ -21,6 +21,46 @@ var store = new ModelHostStore(database);
 var service = new ModelHostService(store);
 var tokenProvisioner = new ModelHostTokenProvisioner(store, options.TokenDirectory ?? ModelHostPaths.TokenDirectory);
 var secrets = new DpapiSecretStore(options.LocalDataDirectory);
+var modelRepo = new ModelHostModelRepository(options.LocalDataDirectory);
+
+if (options.PrintAdminToken)
+{
+    Console.WriteLine(ModelHostAdminToken.Ensure(options.LocalDataDirectory));
+    return 0;
+}
+
+if (options.ListModels)
+{
+    foreach (var entry in modelRepo.List())
+    {
+        var path = Path.Combine(modelRepo.ModelsDirectory, entry.FileName);
+        Console.WriteLine($"{entry.Id}\t{(File.Exists(path) ? "OK" : "MISSING")}\t{entry.SizeBytes}\t{entry.Sha256}\t{entry.FileName}\t{entry.Url ?? ""}");
+    }
+
+    return 0;
+}
+
+if (options.ImportModelId is { Length: > 0 } importId)
+{
+    if (string.IsNullOrWhiteSpace(options.ModelPath))
+    {
+        Console.Error.WriteLine("--import-model 需要 --file <模型文件>。");
+        return 2;
+    }
+
+    var entry = modelRepo.Import(
+        importId, options.ModelPath!, options.Sha256, options.ModelUrl,
+        options.MmprojPath, options.MmprojSha256);
+    Console.WriteLine($"已导入模型 {entry.Id} -> {modelRepo.ModelsDirectory}\\{entry.FileName}（sha256={entry.Sha256}）");
+    return 0;
+}
+
+if (options.DownloadModelId is { Length: > 0 } downloadId)
+{
+    var entry = await modelRepo.DownloadAsync(downloadId);
+    Console.WriteLine($"已下载模型 {entry.Id}（{entry.SizeBytes} bytes，sha256 校验通过）");
+    return 0;
+}
 
 if (options.IssueTokenFor is { Length: > 0 } appId)
 {
@@ -193,6 +233,13 @@ if (options.ListJobs)
 if (options.VerifyModels)
 {
     var failed = 0;
+    foreach (var entry in modelRepo.List())
+    {
+        var (ok, detail) = modelRepo.Verify(entry.Id);
+        Console.WriteLine($"{(ok ? "OK" : "FAIL")}\tmanifest\t{entry.Id}\t{detail}");
+        if (!ok) failed++;
+    }
+
     foreach (var alias in store.ListAliases().Where(a => a.Backend == ModelHostConstants.BackendLocal))
     {
         foreach (var (label, path) in new[] { ("model", alias.LocalModelPath), ("mmproj", alias.LocalMmprojPath) })
@@ -225,12 +272,14 @@ var runtimeToken = ModelHostIds.NewToken();
 var runtimeTokenFile = Path.Combine(options.LocalDataDirectory, "runtime.token");
 Directory.CreateDirectory(options.LocalDataDirectory);
 File.WriteAllText(runtimeTokenFile, runtimeToken, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+var adminToken = ModelHostAdminToken.Ensure(options.LocalDataDirectory);
 
 var logAction = new Action<string>(Log);
 await using var llamaBackend = new LlamaBackendInvoker(options.LocalDataDirectory, new LlamaBackendOptions { Log = Log });
 using var cloudBackend = new OpenAiCompatibleBackendInvoker(store, secrets, Log);
 
-using var server = new ModelHostServer(service, llamaBackend, cloudBackend, logAction, localDataDirectory: options.LocalDataDirectory);
+using var server = new ModelHostServer(service, llamaBackend, cloudBackend, logAction,
+    localDataDirectory: options.LocalDataDirectory, adminToken: adminToken);
 server.Start(options.Port);
 ModelHostRuntimeFile.Write(
     server.Port,
@@ -330,6 +379,20 @@ internal sealed class HostOptions
 
     public bool VerifyModels { get; private set; }
 
+    public bool PrintAdminToken { get; private set; }
+
+    public bool ListModels { get; private set; }
+
+    public string? ImportModelId { get; private set; }
+
+    public string? DownloadModelId { get; private set; }
+
+    public string? Sha256 { get; private set; }
+
+    public string? MmprojSha256 { get; private set; }
+
+    public string? ModelUrl { get; private set; }
+
     public int ContextSize { get; private set; }
 
     public int GpuLayers { get; private set; } = 99;
@@ -400,6 +463,33 @@ internal sealed class HostOptions
                     break;
                 case "--verify-models":
                     options.VerifyModels = true;
+                    break;
+                case "--admin-token":
+                    options.PrintAdminToken = true;
+                    break;
+                case "--models":
+                    options.ListModels = true;
+                    break;
+                case "--import-model":
+                    options.ImportModelId = Next();
+                    break;
+                case "--download-model":
+                    options.DownloadModelId = Next();
+                    break;
+                case "--sha256":
+                    options.Sha256 = Next();
+                    break;
+                case "--mmproj-sha256":
+                    options.MmprojSha256 = Next();
+                    break;
+                case "--url":
+                    options.ModelUrl = Next();
+                    break;
+                case "--file":
+                    options.ModelPath = Next();
+                    break;
+                case "--mmproj-file":
+                    options.MmprojPath = Next();
                     break;
                 case "--remove-alias":
                     options.RemoveAlias = Next();
@@ -511,7 +601,12 @@ internal sealed class HostOptions
               SDemo.ModelHost --list-audit [条数]         查看最近审计（仅元数据）
               SDemo.ModelHost --usage [天数]              按 app/别名汇总用量（默认 30 天）
               SDemo.ModelHost --list-jobs                 查看异步任务
-              SDemo.ModelHost --verify-models             校验本地模型/mmproj 存在性并计算 sha256
+              SDemo.ModelHost --verify-models             校验本地模型/mmproj/模型仓清单并计算 sha256
+              SDemo.ModelHost --admin-token               打印管理员 token（管理台 /admin 用）
+              SDemo.ModelHost --models                    列出模型仓清单
+              SDemo.ModelHost --import-model <id> --file <文件> [--sha256 <hex>] [--url <url>]
+                  [--mmproj-file <文件>] [--mmproj-sha256 <hex>]   导入模型到模型仓并写 sha256 清单
+              SDemo.ModelHost --download-model <id>       按清单 url 下载并校验 sha256
 
             目录：
               配置/审计  %APPDATA%\SDemo\ModelHost\modelhost.db

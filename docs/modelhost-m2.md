@@ -34,8 +34,14 @@
   - `volc-asr` 返回 501（WebSocket 形状待接）。
 - 单测：**26/26 通过**（新增 OpenAI 兼容云端 ASR 确认头/转发/归一化/审计；DeepSeek ASR 形状归一化）。
 
+## 管理 Web UI 与本地模型仓（2026-12-23 追加）
+
+- 管理 token：`%LOCALAPPDATA%\SDemo\ModelHost\admin.token`（首次启动生成，ACL 仅当前用户；`--admin-token` 打印）；与 per-app token 完全分离。
+- Web UI：`GET /admin`（仅回环、内联 HTML/JS，无外部资源）；`X-SDemo-Admin-Token` 鉴权调用 `/v1/admin/overview`（别名/ACL/provider/30 天用量/任务）、`/v1/admin/audit`、`/v1/admin/jobs`、`/v1/admin/models`。
+- 模型仓：`%LOCALAPPDATA%\SDemo\ModelHost\models\models.json`；`--import-model <id> --file <path> [--sha256 <hex>] [--url <url>] [--mmproj-file <path>] [--mmproj-sha256 <hex>]` 复制到模型目录并校验/写清单；`--download-model <id>` 按清单 url 下载到临时文件、校验 sha256 后落地；`--verify-models` 同时校验清单与本地别名文件。
+- 单测：**28/28 通过**（新增管理页/管理 API 独立 token 鉴权；模型仓导入/校验/篡改检测）。
+
 ## 仍待做
 
 - 本地 TTS 引擎与 `speech` 本地别名模式。
-- 管理 Web UI / 模型仓 / 权重清单下载。
 - `volc-asr` WebSocket 形状适配。

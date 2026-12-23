@@ -34,7 +34,8 @@
 | MH-19b | `volc-asr` WebSocket 形状适配 | ⬜ |
 | MH-20 | `/v1/ext/jobs` 异步长任务（audio.transcription / chat.completions；取消、幂等键、24h 保留、进度、appId 隔离） | ✅ |
 | MH-21 | TTS `/v1/audio/speech`：云端 OpenAI 兼容 speech 别名转发（需确认头）；本地 TTS 返回 501 | ✅（云端转发） |
-| MH-22 | 管理面 CLI：`--list-audit`、`--usage`、`--list-jobs`、`--verify-models`（sha256）；权重清单/下载、可视化管理 UI | 🚧 部分（CLI 已做） |
+| MH-22 | 管理面：CLI 审计/用量/任务/模型校验 + 本地管理 Web UI（`/admin` + `/v1/admin/*`，独立管理员 token） | ✅ |
+| MH-23 | 本地模型仓：`models/models.json` sha256 清单、`--import-model` 校验导入、`--download-model` 下载校验 | ✅ |
 
 ## 当前约束
 

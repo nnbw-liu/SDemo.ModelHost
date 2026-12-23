@@ -82,7 +82,8 @@ public sealed class ModelHostServerTests : IAsyncLifetime
             "cloud test alias",
             30));
 
-        _server = new ModelHostServer(_service, _local, _cloud, localDataDirectory: Path.Combine(_root, "local"));
+        _server = new ModelHostServer(_service, _local, _cloud,
+            localDataDirectory: Path.Combine(_root, "local"), adminToken: "admin-secret-token");
         _server.Start(0);
         _http = new HttpClient { BaseAddress = new Uri(_server.BaseUrl) };
         return Task.CompletedTask;
@@ -302,6 +303,58 @@ public sealed class ModelHostServerTests : IAsyncLifetime
         Assert.Equal("sk-secret-test", reloaded.GetSecret("provider:x"));
         Assert.True(reloaded.RemoveSecret("provider:x"));
         Assert.Null(reloaded.GetSecret("provider:x"));
+    }
+
+    [Fact]
+    public async Task AdminPageAndApi_RequireAdminToken()
+    {
+        var page = await _http.GetAsync("/admin");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("ModelHost 管理台", await page.Content.ReadAsStringAsync());
+
+        var anonymous = await _http.GetAsync("/v1/admin/overview");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        using (var appRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/admin/overview"))
+        {
+            appRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+            var appResponse = await _http.SendAsync(appRequest);
+            Assert.Equal(HttpStatusCode.Unauthorized, appResponse.StatusCode);
+        }
+
+        using var adminRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/admin/overview");
+        adminRequest.Headers.Add("X-SDemo-Admin-Token", "admin-secret-token");
+        var admin = await _http.SendAsync(adminRequest);
+        Assert.Equal(HttpStatusCode.OK, admin.StatusCode);
+        using var doc = JsonDocument.Parse(await admin.Content.ReadAsStringAsync());
+        Assert.Equal(ModelHostConstants.AppId, doc.RootElement.GetProperty("appId").GetString());
+        Assert.True(doc.RootElement.GetProperty("aliases").GetArrayLength() >= 2);
+
+        using var modelsRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/admin/models");
+        modelsRequest.Headers.Add("X-SDemo-Admin-Token", "admin-secret-token");
+        var models = await _http.SendAsync(modelsRequest);
+        Assert.Equal(HttpStatusCode.OK, models.StatusCode);
+    }
+
+    [Fact]
+    public void ModelRepository_ImportVerify_DetectsCorruption()
+    {
+        var repoDir = Path.Combine(_root, "repo");
+        var source = Path.Combine(_root, "source.gguf");
+        var bytes = Encoding.UTF8.GetBytes("fake-model-bytes");
+        File.WriteAllBytes(source, bytes);
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        var repo = new ModelHostModelRepository(repoDir);
+
+        var entry = repo.Import("model.a", source, sha, "https://example.invalid/m.gguf");
+        Assert.Equal("source.gguf", entry.FileName);
+        Assert.True(repo.Verify("model.a").Ok);
+
+        File.WriteAllBytes(Path.Combine(repo.ModelsDirectory, entry.FileName), Encoding.UTF8.GetBytes("tampered"));
+        Assert.False(repo.Verify("model.a").Ok);
+
+        var mismatch = Assert.Throws<ModelHostException>(() => repo.Import("model.b", source, new string('0', 64)));
+        Assert.Equal(ModelHostErrorCodes.BadRequest, mismatch.Code);
     }
 
     [Fact]
