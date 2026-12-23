@@ -24,8 +24,10 @@
 - 云端别名强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退
 - 密钥 DPAPI（CurrentUser）加密到 `%LOCALAPPDATA%\SDemo\ModelHost\secrets.dat`
 - 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase`/`tokenDirectory`/`modelHostProtocolVersion`）
-- `volc-asr` 形状、本地 TTS、管理 Web UI/模型仓下载暂未实现
-- 管理 CLI：`--list-audit [N]`、`--usage [days]`、`--list-jobs`、`--verify-models`（本地模型/mmproj 存在性 + sha256）
+- `volc-asr` 形状、本地 TTS 暂未实现
+- 管理 CLI：`--list-audit [N]`、`--usage [days]`、`--list-jobs`、`--verify-models`（本地模型/mmproj/模型仓清单 sha256）、`--admin-token`、`--models`、`--import-model`、`--download-model`
+- 管理 Web UI：启动后打开 `http://127.0.0.1:<port>/admin`，粘贴管理员 token（`--admin-token` 打印，落 `%LOCALAPPDATA%\SDemo\ModelHost\admin.token`）；展示别名/ACL、模型仓清单、30 天用量、异步任务、最近审计
+- 本地模型仓：`%LOCALAPPDATA%\SDemo\ModelHost\models\models.json`（sha256/size/可选 url/mmproj）；`--import-model <id> --file <文件> [--sha256 ...] [--url ...] [--mmproj-file ...]` 导入并校验；`--download-model <id>` 按 url 下载到临时文件并校验 sha256 后落地
 
 ## 构建与测试
 
