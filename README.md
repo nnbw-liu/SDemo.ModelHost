@@ -17,13 +17,14 @@
 - `POST /v1/ext/rerank`（Cohere/vLLM 形状；本地 llama.cpp `--reranking` / 云端转发；按分数降序、`top_n`、`return_documents`）
 - `POST /v1/audio/transcriptions`（multipart；本地 Qwen3-ASR：llama.cpp + `--mmproj` / `input_audio`；支持 `json` / `text` / `verbose_json`）
 - `POST /v1/ext/asr/stream`（NDJSON 实时转写：16k 单声道 s16le PCM 分片进、`partial` 整句修订 + `stableText` + `final` 出；同句随上下文不断重转覆盖）
+- `/v1/ext/jobs` 异步任务（长音频按静音切 8–30s 窗口逐段转写带进度/取消；chat.completions 异步生成；幂等键、appId 隔离、终态保留 24h）
 - `POST /v1/audio/speech` 暂返回 501
 - 本地 llama.cpp 子进程隔离、启动就绪探测、崩溃后重启、退出清理；本地别名支持 `chat / embedding / rerank / asr` 模式
 - 本地请求调度：按别名串行并发、优先级（chat > embedding/rerank > asr）、单应用/全局排队上限（429 `MODELHOST_BUSY`）、排队取消
 - 云端别名强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退
 - 密钥 DPAPI（CurrentUser）加密到 `%LOCALAPPDATA%\SDemo\ModelHost\secrets.dat`
 - 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase`/`tokenDirectory`/`modelHostProtocolVersion`）
-- `/v1/ext/jobs`、云端 ASR 非 OpenAI 形状适配、TTS 暂未实现
+- 云端 ASR 非 OpenAI 形状适配、TTS、管理 UI/模型仓暂未实现
 
 ## 构建与测试
 

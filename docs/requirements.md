@@ -31,7 +31,8 @@
 | MH-14 | 应用侧客户端 `SDemo.ModelHost.Client` 与 Planner/KB/Meeting/Agent 接入 | ⬜ 进行中 |
 | MH-18 | 本地 ASR 支持 whisper.cpp 后端（当前仅 Qwen3-ASR via llama.cpp） | ⬜ |
 | MH-19 | 云端 ASR 转发 / 非 OpenAI 形状适配（`deepseek-asr`、`volc-asr`） | ⬜ M2 |
-| MH-20 | `/v1/ext/jobs` 异步长任务、TTS、管理 UI / 权重下载 sha256 校验 / 模型仓 | ⬜ M2/M3 |
+| MH-20 | `/v1/ext/jobs` 异步长任务（audio.transcription / chat.completions；取消、幂等键、24h 保留、进度、appId 隔离） | ✅ |
+| MH-21 | TTS（`/v1/audio/speech`）、管理 UI / 权重下载 sha256 校验 / 模型仓 | ⬜ M2/M3 |
 
 ## 当前约束
 

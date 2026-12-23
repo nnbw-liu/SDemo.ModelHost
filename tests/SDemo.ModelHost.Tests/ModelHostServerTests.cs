@@ -82,7 +82,7 @@ public sealed class ModelHostServerTests : IAsyncLifetime
             "cloud test alias",
             30));
 
-        _server = new ModelHostServer(_service, _local, _cloud);
+        _server = new ModelHostServer(_service, _local, _cloud, localDataDirectory: Path.Combine(_root, "local"));
         _server.Start(0);
         _http = new HttpClient { BaseAddress = new Uri(_server.BaseUrl) };
         return Task.CompletedTask;
@@ -302,6 +302,143 @@ public sealed class ModelHostServerTests : IAsyncLifetime
         Assert.Equal("sk-secret-test", reloaded.GetSecret("provider:x"));
         Assert.True(reloaded.RemoveSecret("provider:x"));
         Assert.Null(reloaded.GetSecret("provider:x"));
+    }
+
+    [Fact]
+    public async Task AsyncChatJob_RunsToSucceeded_AndIsolatesByApp()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/ext/jobs")
+        {
+            Content = new StringContent(
+                """{"kind":"chat.completions","model":"chat.default","request":{"messages":[{"role":"user","content":"hi"}]}}""",
+                Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-chat-1");
+        var created = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Accepted, created.StatusCode);
+        using var createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var jobId = createdDoc.RootElement.GetProperty("id").GetString()!;
+
+        var replay = await _http.SendAsync(CloneRequest(request, _agentToken));
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        using var replayDoc = JsonDocument.Parse(await replay.Content.ReadAsStringAsync());
+        Assert.Equal(jobId, replayDoc.RootElement.GetProperty("id").GetString());
+
+        JsonDocument? final = null;
+        for (var i = 0; i < 50; i++)
+        {
+            using var poll = new HttpRequestMessage(HttpMethod.Get, "/v1/ext/jobs/" + jobId);
+            poll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+            var response = await _http.SendAsync(poll);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.GetProperty("status").GetString() is "succeeded" or "failed")
+            {
+                final = JsonDocument.Parse(json);
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.NotNull(final);
+        Assert.Equal("succeeded", final!.RootElement.GetProperty("status").GetString());
+        Assert.Equal("pong", final.RootElement.GetProperty("result").GetProperty("choices")[0]
+            .GetProperty("message").GetProperty("content").GetString());
+
+        using var other = new HttpRequestMessage(HttpMethod.Get, "/v1/ext/jobs/" + jobId);
+        other.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _meetingToken);
+        var otherResponse = await _http.SendAsync(other);
+        Assert.Equal(HttpStatusCode.NotFound, otherResponse.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.JobNotFound, await ErrorCode(otherResponse));
+    }
+
+    [Fact]
+    public async Task AsyncAudioJob_RunsToSucceeded_WithSegments()
+    {
+        _store.UpsertLocalAlias(new LocalAliasInput(
+            "asr.local",
+            Path.Combine(_root, "asr.gguf"),
+            Path.Combine(_root, "runtime"),
+            null,
+            null,
+            0,
+            0,
+            [ModelHostConstants.CapabilityAsr],
+            ["sdemo.agent"],
+            "asr test",
+            60,
+            ModelHostConstants.LocalModeAsr,
+            Path.Combine(_root, "mmproj.gguf")));
+        _local.Responder = (_, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes(
+            """{"choices":[{"index":0,"message":{"role":"assistant","content":"<asr_text>你好。","reasoning_content":"language Chinese"}}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}"""));
+
+        var wav = MakeWav(16000, 16000, 1, 16);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/ext/jobs")
+        {
+            Content = BuildJobAudioMultipart("asr.local", wav),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        var created = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Accepted, created.StatusCode);
+        using var createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var jobId = createdDoc.RootElement.GetProperty("id").GetString()!;
+
+        JsonDocument? final = null;
+        for (var i = 0; i < 100; i++)
+        {
+            using var poll = new HttpRequestMessage(HttpMethod.Get, "/v1/ext/jobs/" + jobId);
+            poll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+            var response = await _http.SendAsync(poll);
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.GetProperty("status").GetString() is "succeeded" or "failed")
+            {
+                final = JsonDocument.Parse(json);
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.NotNull(final);
+        Assert.Equal("succeeded", final!.RootElement.GetProperty("status").GetString());
+        var result = final.RootElement.GetProperty("result");
+        Assert.Equal("你好。", result.GetProperty("text").GetString());
+        Assert.Single(result.GetProperty("segments").EnumerateArray());
+        Assert.Equal(1.0, result.GetProperty("duration").GetDouble(), 2);
+    }
+
+    private static HttpRequestMessage CloneRequest(HttpRequestMessage source, string token)
+    {
+        var clone = new HttpRequestMessage(HttpMethod.Post, source.RequestUri)
+        {
+            Content = new StringContent(
+                """{"kind":"chat.completions","model":"chat.default","request":{"messages":[{"role":"user","content":"hi"}]}}""",
+                Encoding.UTF8, "application/json"),
+        };
+        clone.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        clone.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-chat-1");
+        return clone;
+    }
+
+    private static ByteArrayContent BuildJobAudioMultipart(string model, byte[] wav)
+    {
+        const string boundary = "----sdemoModelHostJobBoundary";
+        using var stream = new MemoryStream();
+        void Write(string text) => stream.Write(Encoding.UTF8.GetBytes(text));
+        Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\naudio.transcription\r\n");
+        Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n");
+        Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nzh\r\n");
+        Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
+        stream.Write(wav);
+        Write($"\r\n--{boundary}--\r\n");
+        var content = new ByteArrayContent(stream.ToArray());
+        content.Headers.ContentType = new MediaTypeHeaderValue("multipart/form-data");
+        content.Headers.ContentType.Parameters.Add(new NameValueHeaderValue("boundary", boundary));
+        return content;
     }
 
     [Fact]

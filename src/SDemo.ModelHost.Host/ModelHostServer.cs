@@ -14,7 +14,7 @@ namespace SDemo.ModelHost.Host;
 /// 回环 HTTP 网关（OpenAI 兼容面）。只监听 127.0.0.1，仅接受回环 Host；
 /// 除 /v1/health 外全部校验 Bearer per-app token。日志/审计不记正文和 Key。
 /// </summary>
-public sealed class ModelHostServer : IDisposable
+public sealed partial class ModelHostServer : IDisposable
 {
     private const int MaxRerankDocuments = 512;
 
@@ -22,6 +22,8 @@ public sealed class ModelHostServer : IDisposable
     private readonly IBackendInvoker _localBackend;
     private readonly IBackendInvoker _cloudBackend;
     private readonly LocalRequestScheduler _scheduler;
+    private readonly string _localDataDirectory;
+    private readonly string _jobsDirectory;
     private readonly Action<string>? _log;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
@@ -34,13 +36,18 @@ public sealed class ModelHostServer : IDisposable
         IBackendInvoker localBackend,
         IBackendInvoker cloudBackend,
         Action<string>? log = null,
-        LocalRequestScheduler? scheduler = null)
+        LocalRequestScheduler? scheduler = null,
+        string? localDataDirectory = null)
     {
         _service = service;
         _localBackend = localBackend;
         _cloudBackend = cloudBackend;
         _scheduler = scheduler ?? new LocalRequestScheduler();
         _log = log;
+        _localDataDirectory = localDataDirectory ?? ModelHostPaths.DefaultLocalDataDirectory;
+        _jobsDirectory = ModelHostPaths.JobsDirectory(_localDataDirectory);
+        Directory.CreateDirectory(_jobsDirectory);
+        _jobQueue = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
     }
 
     public int Port { get; private set; }
@@ -61,6 +68,7 @@ public sealed class ModelHostServer : IDisposable
                 _listener = listener;
                 Port = candidate;
                 _loop = Task.Run(LoopAsync);
+                StartJobWorker();
                 _log?.Invoke($"ModelHost 已启动：{BaseUrl}");
                 return;
             }
@@ -82,6 +90,7 @@ public sealed class ModelHostServer : IDisposable
             return;
         }
 
+        StopJobWorker();
         try
         {
             _listener?.Stop();
@@ -234,6 +243,14 @@ public sealed class ModelHostServer : IDisposable
                 case "/v1/ext/asr/stream" when IsPost(request):
                     call.ShouldAudit = true;
                     await HandleAsrStreamAsync(request, response, call).ConfigureAwait(false);
+                    return;
+
+                case "/v1/ext/jobs" when IsPost(request):
+                    await HandleCreateJobAsync(request, response, call).ConfigureAwait(false);
+                    return;
+
+                case var _ when path.StartsWith("/v1/ext/jobs/", StringComparison.Ordinal):
+                    await HandleJobRequestAsync(request, response, call, path).ConfigureAwait(false);
                     return;
 
                 default:

@@ -187,6 +187,42 @@ internal static class WavFormat
         return new WavInfo(sampleRate, channels, bitsPerSample, Math.Max(0, duration));
     }
 
+    public static (WavInfo Info, byte[] Pcm) ExtractPcm16kMono(byte[] data)
+    {
+        var info = Parse(data);
+        if (info.SampleRate != 16000 || info.Channels != 1 || info.BitsPerSample != 16)
+        {
+            throw ModelHostException.BadRequest("异步转写音频需 16 kHz / 单声道 / 16-bit WAV。");
+        }
+
+        var position = 12;
+        while (position + 8 <= data.Length)
+        {
+            var id = Encoding.ASCII.GetString(data, position, 4);
+            var size = BitConverter.ToInt32(data, position + 4);
+            if (size < 0)
+            {
+                throw ModelHostException.BadRequest("WAV 数据块大小非法。");
+            }
+
+            var body = position + 8;
+            if (id == "data")
+            {
+                var length = Math.Min(size, data.Length - body);
+                if (length <= 0)
+                {
+                    break;
+                }
+
+                return (info, data.AsSpan(body, length).ToArray());
+            }
+
+            position = body + size + (size % 2);
+        }
+
+        throw ModelHostException.BadRequest("WAV 缺少 data 块。");
+    }
+
     public static byte[] WrapPcm16kMono(byte[] pcm)
     {
         var result = new byte[44 + pcm.Length];

@@ -115,7 +115,7 @@ public sealed class ModelHostDatabase
 
 public static class ModelHostSchema
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>只存元数据，禁止出现 prompt / 正文 / 音频 / 密钥明文字段。</summary>
     public const string Sql = """
@@ -189,5 +189,32 @@ public static class ModelHostSchema
         );
         CREATE INDEX IF NOT EXISTS ix_audit_app_time ON audit(app_id, created_at);
         CREATE INDEX IF NOT EXISTS ix_audit_time ON audit(created_at);
+
+        CREATE TABLE IF NOT EXISTS job (
+            id                 TEXT PRIMARY KEY,
+            app_id             TEXT NOT NULL,
+            kind               TEXT NOT NULL,
+            alias_id           TEXT NOT NULL,
+            status             TEXT NOT NULL,
+            progress           REAL NULL,
+            error_code         TEXT NULL,
+            error_message      TEXT NULL,
+            input_path         TEXT NULL,
+            result_path        TEXT NULL,
+            idempotency_key    TEXT NULL,
+            is_cloud           INTEGER NOT NULL DEFAULT 0,
+            consent            INTEGER NOT NULL DEFAULT 0,
+            upstream_model     TEXT NULL,
+            prompt_tokens      INTEGER NULL,
+            completion_tokens  INTEGER NULL,
+            total_tokens       INTEGER NULL,
+            audio_seconds      REAL NULL,
+            duration_ms        INTEGER NOT NULL DEFAULT 0,
+            created_at         TEXT NOT NULL,
+            updated_at         TEXT NOT NULL,
+            expires_at         TEXT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_job_idem ON job(app_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS ix_job_expires ON job(expires_at);
         """;
 }

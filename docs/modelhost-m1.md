@@ -44,7 +44,7 @@
 
 ## 已知限制
 
-- 同步音频转写仅支持 WAV；`/v1/ext/jobs` 长任务在 M2。
+- 同步音频转写仅支持 WAV；`/v1/ext/jobs` 长任务见 [modelhost-m2.md](modelhost-m2.md)。
 - 云端 ASR 转发与非 OpenAI 形状（`deepseek-asr`/`volc-asr`）未接。
 - 流式请求的调度槽位在收到上游响应头后释放（llama-server 自身有 slot 队列兜底），非流式请求覆盖完整推理耗时。
 - 本机无 GitHub 远端 `SDemo.ModelHost` 仓，仍为本地 git 仓。

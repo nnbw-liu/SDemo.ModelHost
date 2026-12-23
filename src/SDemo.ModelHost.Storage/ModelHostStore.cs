@@ -8,7 +8,7 @@ using SDemo.ModelHost.Contracts;
 namespace SDemo.ModelHost.Storage;
 
 /// <summary>配置 / 别名 / ACL / token / 审计的 SQL 仓储。业务规则在 Core / Host。</summary>
-public sealed class ModelHostStore
+public sealed partial class ModelHostStore
 {
     private readonly ModelHostDatabase _database;
 

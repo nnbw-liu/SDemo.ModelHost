@@ -161,7 +161,7 @@ var logAction = new Action<string>(Log);
 await using var llamaBackend = new LlamaBackendInvoker(options.LocalDataDirectory, new LlamaBackendOptions { Log = Log });
 using var cloudBackend = new OpenAiCompatibleBackendInvoker(store, secrets, Log);
 
-using var server = new ModelHostServer(service, llamaBackend, cloudBackend, logAction);
+using var server = new ModelHostServer(service, llamaBackend, cloudBackend, logAction, localDataDirectory: options.LocalDataDirectory);
 server.Start(options.Port);
 ModelHostRuntimeFile.Write(
     server.Port,
