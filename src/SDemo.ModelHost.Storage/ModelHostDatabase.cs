@@ -75,6 +75,12 @@ public sealed class ModelHostDatabase
             AddColumnIfMissing(connection, transaction, "alias", "local_pooling", "TEXT NULL");
         }
 
+        if (currentVersion < 5)
+        {
+            AddColumnIfMissing(connection, transaction, "alias", "local_tts_lang", "TEXT NULL");
+            AddColumnIfMissing(connection, transaction, "alias", "local_tts_voice", "TEXT NULL");
+        }
+
         using (var version = connection.CreateCommand())
         {
             version.Transaction = transaction;
@@ -115,7 +121,7 @@ public sealed class ModelHostDatabase
 
 public static class ModelHostSchema
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>只存元数据，禁止出现 prompt / 正文 / 音频 / 密钥明文字段。</summary>
     public const string Sql = """
@@ -153,6 +159,8 @@ public static class ModelHostSchema
             local_mode               TEXT NOT NULL DEFAULT 'chat',
             local_mmproj_path        TEXT NULL,
             local_pooling            TEXT NULL,
+            local_tts_lang           TEXT NULL,
+            local_tts_voice          TEXT NULL,
             provider_id              TEXT NULL,
             upstream_model           TEXT NULL,
             timeout_seconds          INTEGER NOT NULL DEFAULT 120,

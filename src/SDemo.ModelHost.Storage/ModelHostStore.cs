@@ -192,6 +192,8 @@ public sealed partial class ModelHostStore
             mode,
             string.IsNullOrWhiteSpace(input.MmprojPath) ? null : Path.GetFullPath(input.MmprojPath),
             string.IsNullOrWhiteSpace(input.Pooling) ? null : input.Pooling.Trim().ToLowerInvariant(),
+            string.IsNullOrWhiteSpace(input.TtsLang) ? null : input.TtsLang.Trim(),
+            string.IsNullOrWhiteSpace(input.TtsVoice) ? null : input.TtsVoice.Trim(),
             null,
             null,
             Math.Clamp(input.TimeoutSeconds, 1, 3600),
@@ -211,6 +213,10 @@ public sealed partial class ModelHostStore
             else if (input.Capabilities.Contains(ModelHostConstants.CapabilityAsr, StringComparer.Ordinal))
             {
                 mode = ModelHostConstants.LocalModeAsr;
+            }
+            else if (input.Capabilities.Contains(ModelHostConstants.CapabilitySpeech, StringComparer.Ordinal))
+            {
+                mode = ModelHostConstants.LocalModeTts;
             }
             else if (input.Capabilities.Contains(ModelHostConstants.CapabilityEmbedding, StringComparer.Ordinal)
                      && !input.Capabilities.Contains(ModelHostConstants.CapabilityChat, StringComparer.Ordinal))
@@ -258,6 +264,8 @@ public sealed partial class ModelHostStore
             null,
             null,
             null,
+            null,
+            null,
             input.ProviderId,
             input.UpstreamModel,
             Math.Clamp(input.TimeoutSeconds, 1, 3600),
@@ -278,10 +286,10 @@ public sealed partial class ModelHostStore
                 INSERT INTO alias(
                     id, capabilities_json, backend, enabled, description, local_runtime, local_model_path,
                     local_runtime_directory, local_device, local_openvino_device, local_context_size,
-                    local_gpu_layers, local_mode, local_mmproj_path, local_pooling, provider_id, upstream_model,
-                    timeout_seconds, created_at)
+                    local_gpu_layers, local_mode, local_mmproj_path, local_pooling, local_tts_lang, local_tts_voice,
+                    provider_id, upstream_model, timeout_seconds, created_at)
                 VALUES ($id, $caps, $backend, $enabled, $desc, $runtime, $model, $runtimeDir, $device, $ovDevice,
-                    $ctx, $ngl, $mode, $mmproj, $pooling, $provider, $upstream, $timeout, $created)
+                    $ctx, $ngl, $mode, $mmproj, $pooling, $ttsLang, $ttsVoice, $provider, $upstream, $timeout, $created)
                 ON CONFLICT(id) DO UPDATE SET
                     capabilities_json = excluded.capabilities_json,
                     backend = excluded.backend,
@@ -297,6 +305,8 @@ public sealed partial class ModelHostStore
                     local_mode = excluded.local_mode,
                     local_mmproj_path = excluded.local_mmproj_path,
                     local_pooling = excluded.local_pooling,
+                    local_tts_lang = excluded.local_tts_lang,
+                    local_tts_voice = excluded.local_tts_voice,
                     provider_id = excluded.provider_id,
                     upstream_model = excluded.upstream_model,
                     timeout_seconds = excluded.timeout_seconds;
@@ -316,6 +326,8 @@ public sealed partial class ModelHostStore
             command.Parameters.AddWithValue("$mode", alias.LocalMode ?? ModelHostConstants.LocalModeChat);
             command.Parameters.AddWithValue("$mmproj", (object?)alias.LocalMmprojPath ?? DBNull.Value);
             command.Parameters.AddWithValue("$pooling", (object?)alias.LocalPooling ?? DBNull.Value);
+            command.Parameters.AddWithValue("$ttsLang", (object?)alias.LocalTtsLang ?? DBNull.Value);
+            command.Parameters.AddWithValue("$ttsVoice", (object?)alias.LocalTtsVoice ?? DBNull.Value);
             command.Parameters.AddWithValue("$provider", (object?)alias.ProviderId ?? DBNull.Value);
             command.Parameters.AddWithValue("$upstream", (object?)alias.UpstreamModel ?? DBNull.Value);
             command.Parameters.AddWithValue("$timeout", alias.TimeoutSeconds);
@@ -395,7 +407,7 @@ public sealed partial class ModelHostStore
             SELECT a.id, a.capabilities_json, a.backend, a.enabled, a.description, a.local_runtime,
                    a.local_model_path, a.local_runtime_directory, a.local_device, a.local_openvino_device,
                    a.local_context_size, a.local_gpu_layers, a.local_mode, a.local_mmproj_path, a.local_pooling,
-                   a.provider_id, a.upstream_model, a.timeout_seconds, a.created_at
+                   a.local_tts_lang, a.local_tts_voice, a.provider_id, a.upstream_model, a.timeout_seconds, a.created_at
             FROM alias a {where} ORDER BY a.id;
             """;
         foreach (var (name, value) in args)
@@ -426,8 +438,10 @@ public sealed partial class ModelHostStore
                 reader.IsDBNull(14) ? null : reader.GetString(14),
                 reader.IsDBNull(15) ? null : reader.GetString(15),
                 reader.IsDBNull(16) ? null : reader.GetString(16),
-                reader.GetInt32(17),
-                reader.GetInt64(18)));
+                reader.IsDBNull(17) ? null : reader.GetString(17),
+                reader.IsDBNull(18) ? null : reader.GetString(18),
+                reader.GetInt32(19),
+                reader.GetInt64(20)));
         }
 
         return result;

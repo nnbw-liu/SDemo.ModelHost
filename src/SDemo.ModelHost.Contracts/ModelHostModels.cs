@@ -19,6 +19,8 @@ public sealed record AliasRecord(
     string? LocalMode,
     string? LocalMmprojPath,
     string? LocalPooling,
+    string? LocalTtsLang,
+    string? LocalTtsVoice,
     string? ProviderId,
     string? UpstreamModel,
     int TimeoutSeconds,
@@ -48,7 +50,9 @@ public sealed record LocalAliasInput(
     int TimeoutSeconds,
     string? Mode = null,
     string? MmprojPath = null,
-    string? Pooling = null);
+    string? Pooling = null,
+    string? TtsLang = null,
+    string? TtsVoice = null);
 
 public sealed record CloudAliasInput(
     string Id,

@@ -181,6 +181,11 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
         var mode = string.IsNullOrWhiteSpace(alias.LocalMode)
             ? ModelHostConstants.LocalModeChat
             : alias.LocalMode!;
+        if (mode == ModelHostConstants.LocalModeTts)
+        {
+            throw ModelHostException.BackendUnavailable("TTS 别名由 llama-tts.exe 处理，不能用于该端点。");
+        }
+
         if (mode == ModelHostConstants.LocalModeAsr)
         {
             if (string.IsNullOrWhiteSpace(alias.LocalMmprojPath) || !File.Exists(alias.LocalMmprojPath))

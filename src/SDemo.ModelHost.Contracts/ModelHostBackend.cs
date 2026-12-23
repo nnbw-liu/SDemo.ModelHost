@@ -25,6 +25,18 @@ public interface IMultipartBackendInvoker
         CancellationToken cancellationToken);
 }
 
+/// <summary>Volc ASR（WebSocket）适配接口：输入 16k 单声道 s16le PCM，返回归一化后的转写 JSON 字节。</summary>
+public interface IVolcAsrInvoker
+{
+    Task<BackendResponse> InvokeVolcAsrAsync(
+        AliasRecord alias,
+        byte[] pcm16kMono,
+        double durationSeconds,
+        string? language,
+        string? prompt,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>后端成功响应：非流式给完整字节，流式给可读流（调用方负责 Dispose 释放上游响应）。</summary>
 public sealed class BackendResponse : IAsyncDisposable
 {

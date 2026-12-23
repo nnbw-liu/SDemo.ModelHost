@@ -41,7 +41,16 @@
 - 模型仓：`%LOCALAPPDATA%\SDemo\ModelHost\models\models.json`；`--import-model <id> --file <path> [--sha256 <hex>] [--url <url>] [--mmproj-file <path>] [--mmproj-sha256 <hex>]` 复制到模型目录并校验/写清单；`--download-model <id>` 按清单 url 下载到临时文件、校验 sha256 后落地；`--verify-models` 同时校验清单与本地别名文件。
 - 单测：**28/28 通过**（新增管理页/管理 API 独立 token 鉴权；模型仓导入/校验/篡改检测）。
 
-## 仍待做
+## Volc ASR 与本地 TTS（2026-12-23 追加）
 
-- 本地 TTS 引擎与 `speech` 本地别名模式。
-- `volc-asr` WebSocket 形状适配。
+- `volc-asr`（Provider `kind=volc-asr`）：
+  - WebSocket v3 二进制帧协议（大端 header/sequence/payload size；gzip JSON full client + 音频分片，最后一片负序号），`VolcAsrProtocol` 可独立单测帧编解码。
+  - 鉴权头 `X-Api-Key` / `X-Api-Resource-Id`（`alias.upstreamModel` 以 `volc.` 开头则使用，否则默认 `volc.seedasr.sauc.duration`）/ `X-Api-Request-Id` / `X-Api-Sequence: -1`。
+  - 音频按 200 ms（6400 bytes）分片发送；解析 full server response 的 `result.text` 与 `utterances` 归一化为 OpenAI verbose_json；错误帧转 `MODELHOST_BACKEND_ERROR`。
+  - `/v1/audio/transcriptions` 要求 16k 单声道 16-bit WAV，自动提取 PCM 送火山。
+- 本地 TTS：
+  - 本地别名 `--mode tts --model <tts gguf> [--mmproj <mmproj>] [--tts-lang zh] [--tts-voice <音色>]`，schema v5 增加 `local_tts_lang/local_tts_voice`。
+  - `/v1/audio/speech` 本地分支拉起 `llama-tts.exe -m ... [-mm ...] -p <input> -o <temp.wav> [--device ...] [-ngl ...] [--tts-voice] [--tts-lang]`，返回 `audio/wav`；仅支持 `response_format=wav`（默认），其他返回 400 `MODELHOST_UNSUPPORTED_FEATURE`。
+  - 超时/取消会杀掉 llama-tts 子进程并清理临时 WAV；`voice` 请求字段可覆盖别名的 `--tts-voice`。
+- 单测：**32/32 通过**（新增 Volc 帧头/负序号/gzip/服务端帧与错误帧解析；宿主 Volc 适配器 PCM 归一化；本地 TTS 非 wav 拒绝与运行时缺失 503）。
+- 说明：本机无 TTS 模型权重，本地 TTS 未实测生成音频；Volc ASR 未使用真实 Key 联网实测，已用协议/宿主单测覆盖。

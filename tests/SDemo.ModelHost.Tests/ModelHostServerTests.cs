@@ -358,6 +358,35 @@ public sealed class ModelHostServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CloudAsr_VolcAdapter_UsesPcmAndNormalizes()
+    {
+        _store.UpsertProvider(new ProviderInput(
+            "volc-asr", "volc", "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async",
+            "provider:volc", ["asr"], true, 30, ModelHostProviderKinds.VolcAsr));
+        _store.UpsertCloudAlias(new CloudAliasInput(
+            "asr.volc", "volc-asr", "volc.seedasr.sauc.duration", [ModelHostConstants.CapabilityAsr],
+            ["sdemo.agent"], "volc asr", 30));
+        _cloud.VolcResponder = (_, _, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes(
+            """{"text":"火山","language":"zh","duration":1.0,"segments":[{"id":0,"start":0,"end":1,"text":"火山"}]}"""));
+
+        var wav = MakeWav(16000, 16000, 1, 16);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/audio/transcriptions")
+        {
+            Content = BuildTranscriptionMultipart("asr.volc", wav, "verbose_json", "zh"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        request.Headers.Add(ModelHostConstants.CloudConsentHeader, ModelHostConstants.CloudConsentConfirmed);
+        var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("火山", doc.RootElement.GetProperty("text").GetString());
+        Assert.Equal("zh", doc.RootElement.GetProperty("language").GetString());
+        Assert.Single(_cloud.VolcCalls);
+        Assert.Equal(32000, _cloud.VolcCalls[0].PcmLength);
+        Assert.Equal(1.0, _cloud.VolcCalls[0].Duration, 2);
+    }
+
+    [Fact]
     public async Task CloudAsr_OpenAiCompatibleForwardsMultipartAndNormalizes()
     {
         _store.UpsertProvider(new ProviderInput("asr-provider", "asr", "https://example.invalid/v1", "provider:asr", ["asr"], true, 30));
@@ -466,16 +495,21 @@ public sealed class ModelHostServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Speech_LocalReturnsNotImplemented()
+    public async Task Speech_LocalTtsRuntimeMissing_ReturnsUnavailable_AndRejectsMp3()
     {
         _store.UpsertLocalAlias(new LocalAliasInput(
             "speech.local", Path.Combine(_root, "tts.gguf"), Path.Combine(_root, "runtime"),
             null, null, 0, 0, [ModelHostConstants.CapabilitySpeech], ["sdemo.agent"],
-            "speech local", 30, ModelHostConstants.LocalModeChat));
-        var response = await PostJsonAsync(
+            "speech local", 30, ModelHostConstants.LocalModeTts));
+        var mp3 = await PostJsonAsync(
+            "/v1/audio/speech", _agentToken, """{"model":"speech.local","input":"你好","response_format":"mp3"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, mp3.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.UnsupportedFeature, await ErrorCode(mp3));
+
+        var wav = await PostJsonAsync(
             "/v1/audio/speech", _agentToken, """{"model":"speech.local","input":"你好","voice":"alloy"}""");
-        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
-        Assert.Equal(ModelHostErrorCodes.NotImplemented, await ErrorCode(response));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, wav.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.BackendUnavailable, await ErrorCode(wav));
     }
 
     [Fact]
@@ -874,8 +908,23 @@ public sealed class ModelHostServerTests : IAsyncLifetime
         return doc.RootElement.GetProperty("error").GetProperty("code").GetString();
     }
 
-    private sealed class FakeBackend : IBackendInvoker, IMultipartBackendInvoker
+    private sealed class FakeBackend : IBackendInvoker, IMultipartBackendInvoker, IVolcAsrInvoker
     {
+        public List<(AliasRecord Alias, int PcmLength, double Duration, string? Language)> VolcCalls { get; } = [];
+
+        public Func<AliasRecord, byte[], double, string?, string?, BackendResponse> VolcResponder { get; set; } = null!;
+
+        public Task<BackendResponse> InvokeVolcAsrAsync(
+            AliasRecord alias,
+            byte[] pcm16kMono,
+            double durationSeconds,
+            string? language,
+            string? prompt,
+            CancellationToken cancellationToken)
+        {
+            VolcCalls.Add((alias, pcm16kMono.Length, durationSeconds, language));
+            return Task.FromResult(VolcResponder(alias, pcm16kMono, durationSeconds, language, prompt));
+        }
         public List<(AliasRecord Alias, string Endpoint, string Body, bool Stream)> Calls { get; } = [];
 
         public List<(AliasRecord Alias, string Endpoint, string Body, string ContentType)> MultipartCalls { get; } = [];

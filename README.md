@@ -18,13 +18,13 @@
 - `POST /v1/audio/transcriptions`（multipart；本地 Qwen3-ASR：llama.cpp + `--mmproj` / `input_audio`；云端：OpenAI 兼容转发 / `deepseek-asr` 形状归一化；支持 `json` / `text` / `verbose_json`）
 - `POST /v1/ext/asr/stream`（NDJSON 实时转写：16k 单声道 s16le PCM 分片进、`partial` 整句修订 + `stableText` + `final` 出；同句随上下文不断重转覆盖）
 - `/v1/ext/jobs` 异步任务（长音频按静音切 8–30s 窗口逐段转写带进度/取消；chat.completions 异步生成；幂等键、appId 隔离、终态保留 24h）
-- `POST /v1/audio/speech`（TTS：云端 OpenAI 兼容 speech 别名转发，强制确认头；本地 TTS 暂 501）
+- `POST /v1/audio/speech`（TTS：云端 OpenAI 兼容 speech 别名转发，强制确认头；本地 `--mode tts` 拉起 `llama-tts.exe` 输出 WAV，当前仅 `response_format=wav`）
 - 本地 llama.cpp 子进程隔离、启动就绪探测、崩溃后重启、退出清理；本地别名支持 `chat / embedding / rerank / asr` 模式
 - 本地请求调度：按别名串行并发、优先级（chat > embedding/rerank > asr）、单应用/全局排队上限（429 `MODELHOST_BUSY`）、排队取消
 - 云端别名强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退
 - 密钥 DPAPI（CurrentUser）加密到 `%LOCALAPPDATA%\SDemo\ModelHost\secrets.dat`
 - 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase`/`tokenDirectory`/`modelHostProtocolVersion`）
-- `volc-asr` 形状、本地 TTS 暂未实现
+- `volc-asr` 已支持 v3 WebSocket 二进制帧（`--provider-kind volc-asr`，`--base-url` 可填 `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` 或根域名）
 - 管理 CLI：`--list-audit [N]`、`--usage [days]`、`--list-jobs`、`--verify-models`（本地模型/mmproj/模型仓清单 sha256）、`--admin-token`、`--models`、`--import-model`、`--download-model`
 - 管理 Web UI：启动后打开 `http://127.0.0.1:<port>/admin`，粘贴管理员 token（`--admin-token` 打印，落 `%LOCALAPPDATA%\SDemo\ModelHost\admin.token`）；展示别名/ACL、模型仓清单、30 天用量、异步任务、最近审计
 - 本地模型仓：`%LOCALAPPDATA%\SDemo\ModelHost\models\models.json`（sha256/size/可选 url/mmproj）；`--import-model <id> --file <文件> [--sha256 ...] [--url ...] [--mmproj-file ...]` 导入并校验；`--download-model <id>` 按 url 下载到临时文件并校验 sha256 后落地

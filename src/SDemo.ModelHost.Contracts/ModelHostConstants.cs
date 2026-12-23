@@ -43,6 +43,7 @@ public static class ModelHostConstants
     public const string LocalModeEmbedding = "embedding";
     public const string LocalModeRerank = "rerank";
     public const string LocalModeAsr = "asr";
+    public const string LocalModeTts = "tts";
 
     public static readonly string[] LocalModes =
     [
@@ -50,6 +51,7 @@ public static class ModelHostConstants
         LocalModeEmbedding,
         LocalModeRerank,
         LocalModeAsr,
+        LocalModeTts,
     ];
 
     /// <summary>默认本地推理启动等待（120 秒；大模型冷启动可能较慢）。</summary>

@@ -31,9 +31,9 @@
 | MH-14 | 应用侧客户端 `SDemo.ModelHost.Client` 与 Planner/KB/Meeting/Agent 接入 | ⬜ 进行中 |
 | MH-18 | 本地 ASR 支持 whisper.cpp 后端（当前仅 Qwen3-ASR via llama.cpp） | ⬜ |
 | MH-19 | 云端 ASR 转发：OpenAI 兼容 multipart 转发 + `deepseek-asr` 形状归一化 | ✅ |
-| MH-19b | `volc-asr` WebSocket 形状适配 | ⬜ |
+| MH-19b | `volc-asr` WebSocket v3 形状适配（系统二进制帧 + gzip + 分片 + utterances） | ✅ |
 | MH-20 | `/v1/ext/jobs` 异步长任务（audio.transcription / chat.completions；取消、幂等键、24h 保留、进度、appId 隔离） | ✅ |
-| MH-21 | TTS `/v1/audio/speech`：云端 OpenAI 兼容 speech 别名转发（需确认头）；本地 TTS 返回 501 | ✅（云端转发） |
+| MH-21 | TTS `/v1/audio/speech`：云端 OpenAI 兼容转发 + 本地 `mode=tts`（`llama-tts.exe` 生成 WAV，`--tts-lang`/`--tts-voice`） | ✅ |
 | MH-22 | 管理面：CLI 审计/用量/任务/模型校验 + 本地管理 Web UI（`/admin` + `/v1/admin/*`，独立管理员 token） | ✅ |
 | MH-23 | 本地模型仓：`models/models.json` sha256 清单、`--import-model` 校验导入、`--download-model` 下载校验 | ✅ |
 

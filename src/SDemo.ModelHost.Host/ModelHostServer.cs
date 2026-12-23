@@ -485,7 +485,26 @@ public sealed partial class ModelHostServer : IDisposable
             : Path.GetFileName(alias.LocalModelPath) ?? alias.Id;
         if (!call.IsCloud)
         {
-            throw ModelHostException.NotImplemented("本地 TTS 引擎尚未实现；请配置云端 OpenAI 兼容 speech 别名。");
+            var responseFormat = (ReadString(root, "response_format") ?? "wav").Trim().ToLowerInvariant();
+            if (responseFormat != "wav")
+            {
+                throw ModelHostException.Unsupported("本地 TTS 当前仅支持 response_format=wav。");
+            }
+
+            if (input.Length > 4096)
+            {
+                throw ModelHostException.BadRequest("TTS input 过长（上限 4096 字符）。");
+            }
+
+            var wav = await LocalTtsRunner.GenerateAsync(alias, input!, ReadString(root, "voice"), CancellationToken.None)
+                .ConfigureAwait(false);
+            call.BytesOut = wav.Length;
+            response.StatusCode = 200;
+            response.ContentType = "audio/wav";
+            response.ContentLength64 = wav.Length;
+            await response.OutputStream.WriteAsync(wav).ConfigureAwait(false);
+            response.Close();
+            return;
         }
 
         if (!call.Consent)
@@ -1173,46 +1192,60 @@ public sealed partial class ModelHostServer : IDisposable
             throw ModelHostException.BackendUnavailable("云端 Provider 未配置或已停用。");
         }
 
-        if (_cloudBackend is not IMultipartBackendInvoker multipartInvoker)
-        {
-            throw ModelHostException.BackendUnavailable("当前云端后端不支持 multipart 转发。");
-        }
-
-        var boundary = "----sdemoModelHost" + Guid.NewGuid().ToString("N");
-        string endpoint;
-        byte[] body;
+        var isVolc = string.Equals(provider.Kind, ModelHostProviderKinds.VolcAsr, StringComparison.OrdinalIgnoreCase);
         var isDeepSeek = string.Equals(provider.Kind, ModelHostProviderKinds.DeepSeekAsr, StringComparison.OrdinalIgnoreCase);
-        if (string.Equals(provider.Kind, ModelHostProviderKinds.VolcAsr, StringComparison.OrdinalIgnoreCase))
+        byte[] bytes;
+        if (isVolc)
         {
-            throw ModelHostException.NotImplemented("volc-asr 形状尚未实现。");
-        }
-        else if (isDeepSeek)
-        {
-            endpoint = provider.BaseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? "tools/asr" : "v1/tools/asr";
-            body = MultipartFormWriter.Build(boundary,
-                ("file", filePart.FileName ?? "audio.wav", filePart.ContentType ?? "audio/wav", filePart.Data));
+            if (_cloudBackend is not IVolcAsrInvoker volcInvoker)
+            {
+                throw ModelHostException.BackendUnavailable("当前云端后端不支持 volc-asr。");
+            }
+
+            var (_, pcm) = WavFormat.ExtractPcm16kMono(filePart.Data);
+            await using var volcResponse = await volcInvoker.InvokeVolcAsrAsync(
+                alias, pcm, wav.DurationSeconds, language, prompt, CancellationToken.None).ConfigureAwait(false);
+            bytes = volcResponse.Buffer ?? [];
         }
         else
         {
-            endpoint = "audio/transcriptions";
-            var parts = new List<(string, string?, string?, byte[])>
+            if (_cloudBackend is not IMultipartBackendInvoker multipartInvoker)
             {
-                ("file", filePart.FileName ?? "audio.wav", filePart.ContentType ?? "audio/wav", filePart.Data),
-                ("model", null, null, Encoding.UTF8.GetBytes(alias.UpstreamModel ?? alias.Id)),
-                ("response_format", null, null, Encoding.UTF8.GetBytes("verbose_json")),
-            };
-            if (!string.IsNullOrWhiteSpace(language)) parts.Add(("language", null, null, Encoding.UTF8.GetBytes(language!)));
-            if (!string.IsNullOrWhiteSpace(prompt)) parts.Add(("prompt", null, null, Encoding.UTF8.GetBytes(prompt!)));
-            body = MultipartFormWriter.Build(boundary, parts.ToArray());
+                throw ModelHostException.BackendUnavailable("当前云端后端不支持 multipart 转发。");
+            }
+
+            var boundary = "----sdemoModelHost" + Guid.NewGuid().ToString("N");
+            string endpoint;
+            byte[] body;
+            if (isDeepSeek)
+            {
+                endpoint = provider.BaseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? "tools/asr" : "v1/tools/asr";
+                body = MultipartFormWriter.Build(boundary,
+                    ("file", filePart.FileName ?? "audio.wav", filePart.ContentType ?? "audio/wav", filePart.Data));
+            }
+            else
+            {
+                endpoint = "audio/transcriptions";
+                var parts = new List<(string, string?, string?, byte[])>
+                {
+                    ("file", filePart.FileName ?? "audio.wav", filePart.ContentType ?? "audio/wav", filePart.Data),
+                    ("model", null, null, Encoding.UTF8.GetBytes(alias.UpstreamModel ?? alias.Id)),
+                    ("response_format", null, null, Encoding.UTF8.GetBytes("verbose_json")),
+                };
+                if (!string.IsNullOrWhiteSpace(language)) parts.Add(("language", null, null, Encoding.UTF8.GetBytes(language!)));
+                if (!string.IsNullOrWhiteSpace(prompt)) parts.Add(("prompt", null, null, Encoding.UTF8.GetBytes(prompt!)));
+                body = MultipartFormWriter.Build(boundary, parts.ToArray());
+            }
+
+            await using var backendResponse = await multipartInvoker.InvokeMultipartAsync(
+                alias,
+                endpoint,
+                body,
+                $"multipart/form-data; boundary={boundary}",
+                CancellationToken.None).ConfigureAwait(false);
+            bytes = backendResponse.Buffer ?? [];
         }
 
-        await using var backendResponse = await multipartInvoker.InvokeMultipartAsync(
-            alias,
-            endpoint,
-            body,
-            $"multipart/form-data; boundary={boundary}",
-            CancellationToken.None).ConfigureAwait(false);
-        var bytes = backendResponse.Buffer ?? [];
         call.BytesOut = bytes.Length;
         ParseUsage(bytes, call);
 

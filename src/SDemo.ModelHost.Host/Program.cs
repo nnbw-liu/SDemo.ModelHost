@@ -93,6 +93,7 @@ if (options.AddLocalAlias is { Length: > 0 } localAliasId)
         ? localAliasId.StartsWith("embed", StringComparison.Ordinal) ? ModelHostConstants.LocalModeEmbedding
         : localAliasId.StartsWith("rerank", StringComparison.Ordinal) ? ModelHostConstants.LocalModeRerank
         : localAliasId.StartsWith("asr", StringComparison.Ordinal) ? ModelHostConstants.LocalModeAsr
+        : localAliasId.StartsWith("tts", StringComparison.Ordinal) || localAliasId.StartsWith("speech", StringComparison.Ordinal) ? ModelHostConstants.LocalModeTts
         : ModelHostConstants.LocalModeChat
         : options.Mode!.Trim().ToLowerInvariant();
     var defaultCapability = mode switch
@@ -100,6 +101,7 @@ if (options.AddLocalAlias is { Length: > 0 } localAliasId)
         ModelHostConstants.LocalModeEmbedding => ModelHostConstants.CapabilityEmbedding,
         ModelHostConstants.LocalModeRerank => ModelHostConstants.CapabilityRerank,
         ModelHostConstants.LocalModeAsr => ModelHostConstants.CapabilityAsr,
+        ModelHostConstants.LocalModeTts => ModelHostConstants.CapabilitySpeech,
         _ => ModelHostConstants.CapabilityChat,
     };
     var capabilities = ParseList(options.Capabilities, [defaultCapability]);
@@ -121,7 +123,9 @@ if (options.AddLocalAlias is { Length: > 0 } localAliasId)
         options.TimeoutSeconds,
         mode,
         options.MmprojPath,
-        options.Pooling));
+        options.Pooling,
+        options.TtsLang,
+        options.TtsVoice));
     Console.WriteLine($"已保存本地别名 {localAliasId}（mode={mode}, model={options.ModelPath}, device={options.Device ?? "auto"}, apps={string.Join(',', apps)}）。");
     return 0;
 }
@@ -371,6 +375,10 @@ internal sealed class HostOptions
 
     public string? Pooling { get; private set; }
 
+    public string? TtsLang { get; private set; }
+
+    public string? TtsVoice { get; private set; }
+
     public int ListAudit { get; private set; }
 
     public int UsageDays { get; private set; } = -1;
@@ -521,6 +529,12 @@ internal sealed class HostOptions
                 case "--pooling":
                     options.Pooling = Next();
                     break;
+                case "--tts-lang":
+                    options.TtsLang = Next();
+                    break;
+                case "--tts-voice":
+                    options.TtsVoice = Next();
+                    break;
                 case "--ctx":
                     if (int.TryParse(Next(), out var ctx))
                     {
@@ -588,7 +602,8 @@ internal sealed class HostOptions
               SDemo.ModelHost --issue-token <appId>        签发/轮换某个 app 的 token 并写文件
               SDemo.ModelHost --tokens                     列出白名单 app 的 token 文件与明文
               SDemo.ModelHost --add-local-alias <alias> --model <gguf路径>
-                  [--mode chat|embedding|rerank|asr] [--mmproj <音频投影GGUF>] [--pooling mean|cls|last|rank]
+                  [--mode chat|embedding|rerank|asr|tts] [--mmproj <音频投影GGUF>] [--pooling mean|cls|last|rank]
+                  [--tts-lang <ISO语言>] [--tts-voice <音色>]
                   [--runtime-dir <llama.cpp运行时目录>] [--device Vulkan0|OPENVINO0|OPENVINO1|OPENVINO2]
                   [--openvino-device CPU|GPU|NPU] [--ctx <n>] [--ngl <n>]
                   [--capabilities chat,embedding,rerank,asr] [--apps sdemo.agent,...] [--description ...] [--timeout 120]
