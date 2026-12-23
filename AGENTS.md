@@ -15,7 +15,7 @@
 - 回环 HTTP（仅 `127.0.0.1`，拒绝非回环 Host）；`/v1/health` 免鉴权，其余 `/v1/*` 校验 Bearer per-app token。
 - token 文件落 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost\tokens\<appId>.token`，DB 只存 SHA-256；`--issue-token` 轮换后旧 token 立即失效。
 - SQLite schema v3 存别名/ACL/Provider/审计；审计只记元数据，不记正文/Key；密钥 DPAPI 落 `secrets.dat`。
-- 端点：`GET /v1/models`、`POST /v1/chat/completions`、`POST /v1/embeddings`、`POST /v1/ext/rerank`、`POST /v1/audio/transcriptions`（`json`/`text`/`verbose_json`）、`POST /v1/ext/asr/stream`（NDJSON 实时转写，整句 revision 覆盖）、`/v1/ext/jobs`（异步长音频/chat，取消/幂等/24h 保留）；`/v1/audio/speech` 仍 501。
+- 端点：`GET /v1/models`、`POST /v1/chat/completions`、`POST /v1/embeddings`、`POST /v1/ext/rerank`、`POST /v1/audio/transcriptions`（`json`/`text`/`verbose_json`）、`POST /v1/ext/asr/stream`（NDJSON 实时转写，整句 revision 覆盖）、`/v1/ext/jobs`（异步长音频/chat，取消/幂等/24h 保留）、`/v1/audio/speech`（云端 OpenAI 兼容 TTS 转发，本地 501）；管理 CLI：`--list-audit/--usage/--list-jobs/--verify-models`。
 - 本地 llama.cpp：子进程隔离 + 指定设备 + 启动就绪 + 崩溃重启 + 退出清理；模式 `chat/embedding/rerank/asr`（`--mmproj`/`--pooling`）；**同一二进制支持 OpenVINO（CPU/GPU/NPU，经 `GGML_OPENVINO_DEVICE` 选择）与 Vulkan（`--device Vulkan0`）**。
 - 本地调度：按别名串行并发、优先级（chat > embedding/rerank > asr）、全局/单应用排队上限（429 `MODELHOST_BUSY`）、排队取消。
 - 云端：OpenAI 兼容转发，强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退。

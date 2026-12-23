@@ -136,13 +136,78 @@ if (options.ListAliases)
     {
         var acl = store.ListAliasAcl(alias.Id);
         var target = alias.Backend == ModelHostConstants.BackendLocal
-            ? $"model={alias.LocalModelPath} device={alias.LocalDevice ?? "auto"} openvino={alias.LocalOpenVinoDevice ?? "(env)"}"
+            ? $"model={alias.LocalModelPath} mode={alias.LocalMode ?? "chat"} device={alias.LocalDevice ?? "auto"} openvino={alias.LocalOpenVinoDevice ?? "(env)"}"
             : $"provider={alias.ProviderId} upstream={alias.UpstreamModel}";
         Console.WriteLine(
             $"{alias.Id}\t{alias.Backend}\t[{string.Join(',', alias.Capabilities)}]\t{target}\tapps={string.Join(',', acl)}");
     }
 
     return 0;
+}
+
+if (options.ListAudit > 0)
+{
+    Console.WriteLine("createdAt\tappId\talias\tbackend\tstatus\terror\ttokensIn\ttokensOut\ttotal\taudioSec\tbytesIn\tbytesOut\tdurationMs\tcostCny");
+    foreach (var a in store.ListAudit(options.ListAudit))
+    {
+        Console.WriteLine(string.Join('\t',
+            a.CreatedAt, a.AppId, a.AliasId ?? "", a.Backend ?? "", a.Status, a.ErrorCode ?? "",
+            a.PromptTokens?.ToString() ?? "", a.CompletionTokens?.ToString() ?? "",
+            a.TotalTokens?.ToString() ?? "", a.AudioSeconds?.ToString("0.###") ?? "",
+            a.BytesIn, a.BytesOut, a.DurationMs, a.CostCny?.ToString("0.####") ?? "null"));
+    }
+
+    return 0;
+}
+
+if (options.UsageDays >= 0)
+{
+    Console.WriteLine("appId\talias\tcalls\tpromptTokens\tcompletionTokens\ttotalTokens\taudioSeconds\tbytesIn\tbytesOut\tcostCny");
+    foreach (var u in store.GetUsageSummary(options.UsageDays))
+    {
+        Console.WriteLine(string.Join('\t',
+            u.AppId, u.AliasId ?? "", u.Calls, u.PromptTokens, u.CompletionTokens, u.TotalTokens,
+            u.AudioSeconds.ToString("0.###"), u.BytesIn, u.BytesOut, u.CostCny?.ToString("0.####") ?? "null"));
+    }
+
+    return 0;
+}
+
+if (options.ListJobs)
+{
+    Console.WriteLine("id\tappId\tkind\tmodel\tstatus\tprogress\tcreatedAt\texpiresAt\terror");
+    foreach (var job in store.ListJobs())
+    {
+        Console.WriteLine(string.Join('\t',
+            job.Id, job.AppId, job.Kind, job.AliasId, job.Status,
+            job.Progress?.ToString("0.###") ?? "", job.CreatedAt, job.ExpiresAt ?? "", job.ErrorCode ?? ""));
+    }
+
+    return 0;
+}
+
+if (options.VerifyModels)
+{
+    var failed = 0;
+    foreach (var alias in store.ListAliases().Where(a => a.Backend == ModelHostConstants.BackendLocal))
+    {
+        foreach (var (label, path) in new[] { ("model", alias.LocalModelPath), ("mmproj", alias.LocalMmprojPath) })
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            if (!File.Exists(path))
+            {
+                Console.WriteLine($"MISSING\t{alias.Id}\t{label}\t{path}");
+                failed++;
+                continue;
+            }
+
+            using var stream = File.OpenRead(path);
+            var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
+            Console.WriteLine($"OK\t{alias.Id}\t{label}\t{new FileInfo(path).Length}\t{hash}\t{path}");
+        }
+    }
+
+    return failed == 0 ? 0 : 1;
 }
 
 // 首次启动给白名单应用各签一个 token；已有且仍有效的不动。
@@ -253,6 +318,14 @@ internal sealed class HostOptions
 
     public string? Pooling { get; private set; }
 
+    public int ListAudit { get; private set; }
+
+    public int UsageDays { get; private set; } = -1;
+
+    public bool ListJobs { get; private set; }
+
+    public bool VerifyModels { get; private set; }
+
     public int ContextSize { get; private set; }
 
     public int GpuLayers { get; private set; } = 99;
@@ -309,6 +382,18 @@ internal sealed class HostOptions
                     break;
                 case "--list-aliases":
                     options.ListAliases = true;
+                    break;
+                case "--list-audit":
+                    options.ListAudit = int.TryParse(Next(), out var auditLimit) ? Math.Clamp(auditLimit, 1, 10000) : 50;
+                    break;
+                case "--usage":
+                    options.UsageDays = int.TryParse(Next(), out var usageDays) ? Math.Clamp(usageDays, 1, 3650) : 30;
+                    break;
+                case "--list-jobs":
+                    options.ListJobs = true;
+                    break;
+                case "--verify-models":
+                    options.VerifyModels = true;
                     break;
                 case "--remove-alias":
                     options.RemoveAlias = Next();
@@ -413,6 +498,10 @@ internal sealed class HostOptions
                   [--capabilities chat] [--apps ...] [--timeout 60]
               SDemo.ModelHost --remove-alias <alias>
               SDemo.ModelHost --list-aliases
+              SDemo.ModelHost --list-audit [条数]         查看最近审计（仅元数据）
+              SDemo.ModelHost --usage [天数]              按 app/别名汇总用量（默认 30 天）
+              SDemo.ModelHost --list-jobs                 查看异步任务
+              SDemo.ModelHost --verify-models             校验本地模型/mmproj 存在性并计算 sha256
 
             目录：
               配置/审计  %APPDATA%\SDemo\ModelHost\modelhost.db

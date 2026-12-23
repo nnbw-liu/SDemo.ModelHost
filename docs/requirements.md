@@ -32,7 +32,8 @@
 | MH-18 | 本地 ASR 支持 whisper.cpp 后端（当前仅 Qwen3-ASR via llama.cpp） | ⬜ |
 | MH-19 | 云端 ASR 转发 / 非 OpenAI 形状适配（`deepseek-asr`、`volc-asr`） | ⬜ M2 |
 | MH-20 | `/v1/ext/jobs` 异步长任务（audio.transcription / chat.completions；取消、幂等键、24h 保留、进度、appId 隔离） | ✅ |
-| MH-21 | TTS（`/v1/audio/speech`）、管理 UI / 权重下载 sha256 校验 / 模型仓 | ⬜ M2/M3 |
+| MH-21 | TTS `/v1/audio/speech`：云端 OpenAI 兼容 speech 别名转发（需确认头）；本地 TTS 返回 501 | ✅（云端转发） |
+| MH-22 | 管理面 CLI：`--list-audit`、`--usage`、`--list-jobs`、`--verify-models`（sha256）；权重清单/下载、可视化管理 UI | 🚧 部分（CLI 已做） |
 
 ## 当前约束
 

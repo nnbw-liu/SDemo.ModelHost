@@ -272,8 +272,8 @@ public sealed class ModelHostServerTests : IAsyncLifetime
         Assert.Equal(ModelHostErrorCodes.UnknownModel, await ErrorCode(unknown));
 
         var speech = await PostJsonAsync("/v1/audio/speech", _agentToken, """{"model":"tts","input":"hi"}""");
-        Assert.Equal(HttpStatusCode.NotImplemented, speech.StatusCode);
-        Assert.Equal(ModelHostErrorCodes.NotImplemented, await ErrorCode(speech));
+        Assert.Equal(HttpStatusCode.NotFound, speech.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.UnknownModel, await ErrorCode(speech));
     }
 
     [Fact]
@@ -302,6 +302,53 @@ public sealed class ModelHostServerTests : IAsyncLifetime
         Assert.Equal("sk-secret-test", reloaded.GetSecret("provider:x"));
         Assert.True(reloaded.RemoveSecret("provider:x"));
         Assert.Null(reloaded.GetSecret("provider:x"));
+    }
+
+    [Fact]
+    public async Task Speech_CloudForwardsAudio_AndRequiresConsent()
+    {
+        _store.UpsertProvider(new ProviderInput("speech-provider", "speech", "https://example.invalid/v1", "provider:speech", ["speech"], true, 30));
+        _store.UpsertCloudAlias(new CloudAliasInput(
+            "speech.cloud", "speech-provider", "tts-1", [ModelHostConstants.CapabilitySpeech],
+            ["sdemo.agent"], "speech test", 30));
+        _cloud.Responder = (_, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes("MP3DATA"), "audio/mpeg");
+
+        var missing = await PostJsonAsync(
+            "/v1/audio/speech", _agentToken, """{"model":"speech.cloud","input":"你好","voice":"alloy"}""");
+        Assert.Equal(HttpStatusCode.Forbidden, missing.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.ConsentRequired, await ErrorCode(missing));
+        Assert.Empty(_cloud.Calls);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/audio/speech")
+        {
+            Content = new StringContent("""{"model":"speech.cloud","input":"你好","voice":"alloy"}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        request.Headers.Add(ModelHostConstants.CloudConsentHeader, ModelHostConstants.CloudConsentConfirmed);
+        var ok = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal("audio/mpeg", ok.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("MP3DATA", await ok.Content.ReadAsStringAsync());
+        Assert.Equal("audio/speech", _cloud.Calls[0].Endpoint);
+        using var sent = JsonDocument.Parse(_cloud.Calls[0].Body);
+        Assert.Equal("tts-1", sent.RootElement.GetProperty("model").GetString());
+        var audit = _store.ListAudit().First();
+        Assert.Equal("speech.cloud", audit.AliasId);
+        Assert.True(audit.IsCloud);
+        Assert.True(audit.Consent);
+    }
+
+    [Fact]
+    public async Task Speech_LocalReturnsNotImplemented()
+    {
+        _store.UpsertLocalAlias(new LocalAliasInput(
+            "speech.local", Path.Combine(_root, "tts.gguf"), Path.Combine(_root, "runtime"),
+            null, null, 0, 0, [ModelHostConstants.CapabilitySpeech], ["sdemo.agent"],
+            "speech local", 30, ModelHostConstants.LocalModeChat));
+        var response = await PostJsonAsync(
+            "/v1/audio/speech", _agentToken, """{"model":"speech.local","input":"你好","voice":"alloy"}""");
+        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.NotImplemented, await ErrorCode(response));
     }
 
     [Fact]

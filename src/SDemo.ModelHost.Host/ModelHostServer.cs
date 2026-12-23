@@ -233,7 +233,9 @@ public sealed partial class ModelHostServer : IDisposable
                     return;
 
                 case "/v1/audio/speech" when IsPost(request):
-                    throw ModelHostException.NotImplemented("TTS 能力尚未实现。");
+                    call.ShouldAudit = true;
+                    await HandleSpeechAsync(request, response, call).ConfigureAwait(false);
+                    return;
 
                 case "/v1/ext/rerank" when IsPost(request):
                     call.ShouldAudit = true;
@@ -442,6 +444,66 @@ public sealed partial class ModelHostServer : IDisposable
             priority,
             token => _localBackend.InvokeAsync(alias, endpoint, requestBody, stream, token),
             cancellationToken);
+    }
+
+    private async Task HandleSpeechAsync(HttpListenerRequest request, HttpListenerResponse response, CallContext call)
+    {
+        var body = await ReadBodyAsync(request).ConfigureAwait(false);
+        call.BytesIn = body.Length;
+        var root = JsonNode.Parse(body) as JsonObject
+            ?? throw ModelHostException.BadRequest("请求体必须是 JSON 对象。");
+        var modelId = ReadString(root, "model");
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            throw ModelHostException.BadRequest("缺少 model 字段。");
+        }
+
+        var input = ReadString(root, "input");
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            throw ModelHostException.BadRequest("缺少 input 字段。");
+        }
+
+        call.AliasId = modelId;
+        call.Consent = string.Equals(
+            request.Headers[ModelHostConstants.CloudConsentHeader]?.Trim(),
+            ModelHostConstants.CloudConsentConfirmed,
+            StringComparison.OrdinalIgnoreCase);
+        var alias = _service.ResolveAlias(call.AppId!, modelId, ModelHostConstants.CapabilitySpeech);
+        call.Backend = alias.Backend;
+        call.IsCloud = string.Equals(alias.Backend, ModelHostConstants.BackendCloud, StringComparison.Ordinal);
+        call.UpstreamModel = call.IsCloud
+            ? alias.UpstreamModel ?? alias.Id
+            : Path.GetFileName(alias.LocalModelPath) ?? alias.Id;
+        if (!call.IsCloud)
+        {
+            throw ModelHostException.NotImplemented("本地 TTS 引擎尚未实现；请配置云端 OpenAI 兼容 speech 别名。");
+        }
+
+        if (!call.Consent)
+        {
+            throw ModelHostException.ConsentRequired("调用云端别名需要显式确认头 X-SDemo-Cloud-Consent: confirmed。");
+        }
+
+        root["model"] = alias.UpstreamModel;
+        var upstreamBody = Encoding.UTF8.GetBytes(root.ToJsonString());
+        await using var backendResponse = await InvokeBackendAsync(
+            alias,
+            call.AppId!,
+            "audio/speech",
+            upstreamBody,
+            stream: false,
+            ModelHostConstants.CapabilitySpeech,
+            CancellationToken.None).ConfigureAwait(false);
+        var bytes = backendResponse.Buffer ?? [];
+        call.BytesOut = bytes.Length;
+        response.StatusCode = 200;
+        response.ContentType = string.IsNullOrWhiteSpace(backendResponse.ContentType)
+            ? "audio/mpeg"
+            : backendResponse.ContentType;
+        response.ContentLength64 = bytes.Length;
+        await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+        response.Close();
     }
 
     private async Task HandleRerankAsync(HttpListenerRequest request, HttpListenerResponse response, CallContext call)

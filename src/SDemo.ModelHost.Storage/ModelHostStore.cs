@@ -497,6 +497,42 @@ public sealed partial class ModelHostStore
         return result;
     }
 
+    public IReadOnlyList<UsageSummaryRow> GetUsageSummary(int days)
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-Math.Clamp(days, 1, 3650)).ToString("O");
+        using var connection = _database.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT app_id, alias_id, COUNT(*),
+                   COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0),
+                   COALESCE(SUM(total_tokens), 0), COALESCE(SUM(audio_seconds), 0),
+                   COALESCE(SUM(bytes_in), 0), COALESCE(SUM(bytes_out), 0), SUM(cost_cny)
+            FROM audit
+            WHERE created_at >= $cutoff AND status = 'ok'
+            GROUP BY app_id, alias_id
+            ORDER BY app_id, alias_id;
+            """;
+        command.Parameters.AddWithValue("$cutoff", cutoff);
+        using var reader = command.ExecuteReader();
+        var rows = new List<UsageSummaryRow>();
+        while (reader.Read())
+        {
+            rows.Add(new UsageSummaryRow(
+                reader.GetString(0),
+                reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.GetInt64(2),
+                reader.GetInt64(3),
+                reader.GetInt64(4),
+                reader.GetInt64(5),
+                reader.GetDouble(6),
+                reader.GetInt64(7),
+                reader.GetInt64(8),
+                reader.IsDBNull(9) ? null : reader.GetDouble(9)));
+        }
+
+        return rows;
+    }
+
     // ---------- helpers ----------
 
     private static void ValidateAlias(string aliasId, string[] capabilities, string[] allowedApps)

@@ -113,6 +113,18 @@ public sealed record ModelListItem(
 
 public sealed record ModelSdemoInfo(string[] Capabilities, string Backend);
 
+public sealed record UsageSummaryRow(
+    string AppId,
+    string? AliasId,
+    long Calls,
+    long PromptTokens,
+    long CompletionTokens,
+    long TotalTokens,
+    double AudioSeconds,
+    long BytesIn,
+    long BytesOut,
+    double? CostCny);
+
 public static class ModelHostIds
 {
     public static string NewRequestId() => Guid.CreateVersion7().ToString("D");

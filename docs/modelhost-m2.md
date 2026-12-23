@@ -14,8 +14,18 @@
 - 单测：22/22 通过（新增异步 chat 幂等重放 + app 隔离；异步音频转写分段结果）。
 - 实机：`meeting-zh.wav`（约 90 秒）提交 `audio.transcription`，Vulkan0 + Qwen3-ASR 0.6B 跑至 `succeeded`，progress=1，13 个 segments，text 约 346 字。
 
+## TTS 与管理面 CLI（2026-12-23 追加）
+
+- `POST /v1/audio/speech`：支持云端 `capability=speech` 的 OpenAI 兼容别名转发（标准 JSON 字段直通、强制 `X-SDemo-Cloud-Consent: confirmed`、二进制音频响应回传原 Content-Type、审计记录字节数）；本地别名返回 501 `MODELHOST_NOT_IMPLEMENTED`。
+- 管理 CLI：
+  - `--list-audit [N]` 最近审计元数据（不含正文/音频）
+  - `--usage [days]` 按 app/别名汇总调用数、tokens、audio 秒、字节数、费用（null）
+  - `--list-jobs` 异步任务列表与状态/过期时间
+  - `--verify-models` 校验本地模型/mmproj 存在性并输出 sha256
+- 单测：24/24 通过（新增云端 TTS 确认头/转发/审计、本地 TTS 501）。
+
 ## 仍待做
 
-- TTS `/v1/audio/speech`（当前 501）。
-- 管理 UI / 模型仓 / 权重下载 sha256 校验。
+- 本地 TTS 引擎与 `speech` 本地别名模式。
+- 管理 Web UI / 模型仓 / 权重清单下载。
 - 云端 ASR 转发与非 OpenAI 形状适配（`deepseek-asr`/`volc-asr`）。
