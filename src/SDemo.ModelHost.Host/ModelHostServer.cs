@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using SDemo.ModelHost.Contracts;
 using SDemo.ModelHost.Core;
 
@@ -228,6 +229,11 @@ public sealed class ModelHostServer : IDisposable
                 case "/v1/ext/rerank" when IsPost(request):
                     call.ShouldAudit = true;
                     await HandleRerankAsync(request, response, call).ConfigureAwait(false);
+                    return;
+
+                case "/v1/ext/asr/stream" when IsPost(request):
+                    call.ShouldAudit = true;
+                    await HandleAsrStreamAsync(request, response, call).ConfigureAwait(false);
                     return;
 
                 default:
@@ -744,6 +750,318 @@ public sealed class ModelHostServer : IDisposable
         response.ContentLength64 = responseBytes.Length;
         await response.OutputStream.WriteAsync(responseBytes).ConfigureAwait(false);
         response.Close();
+    }
+
+    private async Task HandleAsrStreamAsync(HttpListenerRequest request, HttpListenerResponse response, CallContext call)
+    {
+        using var reader = new StreamReader(request.InputStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        var firstLine = await reader.ReadLineAsync().ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(firstLine))
+        {
+            throw ModelHostException.BadRequest("实时转写流缺少 start 事件。");
+        }
+
+        var start = JsonNode.Parse(firstLine) as JsonObject
+            ?? throw ModelHostException.BadRequest("start 必须是 JSON 对象。");
+        if (!string.Equals(ReadString(start, "type"), "start", StringComparison.Ordinal))
+        {
+            throw ModelHostException.BadRequest("第一个事件必须是 start。");
+        }
+
+        var modelId = ReadString(start, "model");
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            throw ModelHostException.BadRequest("缺少 model 字段。");
+        }
+
+        var sampleRate = ReadInt(start, "sampleRate") ?? 16000;
+        var channels = ReadInt(start, "channels") ?? 1;
+        var bits = ReadInt(start, "bits") ?? 16;
+        if (sampleRate != 16000 || channels != 1 || bits != 16)
+        {
+            throw ModelHostException.Unsupported("实时转写 PCM 需 16 kHz / 单声道 / 16-bit。");
+        }
+
+        call.AliasId = modelId;
+        call.Consent = string.Equals(
+            request.Headers[ModelHostConstants.CloudConsentHeader]?.Trim(),
+            ModelHostConstants.CloudConsentConfirmed,
+            StringComparison.OrdinalIgnoreCase);
+        var alias = _service.ResolveAlias(call.AppId!, modelId, ModelHostConstants.CapabilityAsr);
+        call.Backend = alias.Backend;
+        call.IsCloud = string.Equals(alias.Backend, ModelHostConstants.BackendCloud, StringComparison.Ordinal);
+        call.UpstreamModel = call.IsCloud
+            ? alias.UpstreamModel ?? alias.Id
+            : Path.GetFileName(alias.LocalModelPath) ?? alias.Id;
+        if (call.IsCloud)
+        {
+            if (!call.Consent)
+            {
+                throw ModelHostException.ConsentRequired("调用云端别名需要显式确认头 X-SDemo-Cloud-Consent: confirmed。");
+            }
+
+            throw ModelHostException.NotImplemented("云端实时转写尚未实现。");
+        }
+
+        var prompt = ReadString(start, "prompt");
+        response.StatusCode = 200;
+        response.ContentType = "application/x-ndjson; charset=utf-8";
+        response.SendChunked = true;
+        response.Headers["Cache-Control"] = "no-cache";
+
+        async Task EmitAsync(JsonObject payload)
+        {
+            var bytes = Encoding.UTF8.GetBytes(payload.ToJsonString() + "\n");
+            await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+            await response.OutputStream.FlushAsync().ConfigureAwait(false);
+            call.BytesOut += bytes.Length;
+        }
+
+        await EmitAsync(new JsonObject
+        {
+            ["type"] = "ready",
+            ["model"] = alias.Id,
+            ["protocolVersion"] = ModelHostConstants.ProtocolVersion,
+        }).ConfigureAwait(false);
+
+        var channel = Channel.CreateUnbounded<StreamItem>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        using var cts = new CancellationTokenSource();
+        var processor = new StreamingAsrProcessor(
+            alias,
+            prompt,
+            (pcm, p, ct) => TranscribePcmAsync(alias, call.AppId!, pcm, p, ct),
+            EmitAsync);
+
+        var worker = Task.Run(async () =>
+        {
+            try
+            {
+                await foreach (var item in channel.Reader.ReadAllAsync(cts.Token).ConfigureAwait(false))
+                {
+                    if (item.End)
+                    {
+                        await processor.FinishAsync(cts.Token).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (item.Pcm is not null)
+                    {
+                        call.BytesIn += item.Pcm.Length;
+                        await processor.AppendAudioAsync(item.Pcm, cts.Token).ConfigureAwait(false);
+                    }
+                }
+
+                await processor.FinishAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke($"实时转写 worker 失败：error={ex.GetType().Name}");
+                try
+                {
+                    await EmitAsync(new JsonObject
+                    {
+                        ["type"] = "error",
+                        ["code"] = ModelHostErrorCodes.BackendError,
+                        ["message"] = "实时转写内部错误。",
+                    }).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            while (true)
+            {
+                var line = await reader.ReadLineAsync().ConfigureAwait(false);
+                if (line is null)
+                {
+                    break;
+                }
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                JsonObject? item;
+                try
+                {
+                    item = JsonNode.Parse(line) as JsonObject;
+                }
+                catch (JsonException)
+                {
+                    await EmitAsync(new JsonObject { ["type"] = "error", ["code"] = ModelHostErrorCodes.BadRequest, ["message"] = "NDJSON 行不合法。" })
+                        .ConfigureAwait(false);
+                    break;
+                }
+
+                if (item is null)
+                {
+                    await EmitAsync(new JsonObject { ["type"] = "error", ["code"] = ModelHostErrorCodes.BadRequest, ["message"] = "事件必须是 JSON 对象。" })
+                        .ConfigureAwait(false);
+                    break;
+                }
+
+                var type = ReadString(item, "type");
+                if (type == "end")
+                {
+                    channel.Writer.TryWrite(StreamItem.Finished);
+                    break;
+                }
+
+                if (type != "audio")
+                {
+                    await EmitAsync(new JsonObject { ["type"] = "error", ["code"] = ModelHostErrorCodes.BadRequest, ["message"] = $"未知事件类型：{type}" })
+                        .ConfigureAwait(false);
+                    break;
+                }
+
+                var pcmBase64 = ReadString(item, "pcm");
+                byte[] pcm;
+                try
+                {
+                    pcm = pcmBase64 is null ? [] : Convert.FromBase64String(pcmBase64);
+                }
+                catch (FormatException)
+                {
+                    await EmitAsync(new JsonObject { ["type"] = "error", ["code"] = ModelHostErrorCodes.BadRequest, ["message"] = "pcm 不是合法 base64。" })
+                        .ConfigureAwait(false);
+                    break;
+                }
+
+                channel.Writer.TryWrite(StreamItem.Audio(pcm));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpListenerException or ObjectDisposedException)
+        {
+            cts.Cancel();
+        }
+        finally
+        {
+            channel.Writer.TryComplete();
+        }
+
+        try
+        {
+            await worker.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+
+        call.AudioSeconds = Math.Round(processor.TotalMs / 1000.0, 3);
+        var (promptTokens, completionTokens, totalTokens) = processor.Tokens;
+        if (totalTokens > 0)
+        {
+            call.PromptTokens = (int)Math.Min(int.MaxValue, promptTokens);
+            call.CompletionTokens = (int)Math.Min(int.MaxValue, completionTokens);
+            call.TotalTokens = (int)Math.Min(int.MaxValue, totalTokens);
+        }
+
+        try
+        {
+            response.Close();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private async Task<AsrTranscribeResult> TranscribePcmAsync(
+        AliasRecord alias,
+        string appId,
+        byte[] pcm,
+        string? prompt,
+        CancellationToken cancellationToken)
+    {
+        var wav = WavFormat.WrapPcm16kMono(pcm);
+        var chatPayload = new JsonObject
+        {
+            ["model"] = alias.Id,
+            ["messages"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["role"] = "user",
+                    ["content"] = new JsonArray
+                    {
+                        new JsonObject { ["type"] = "text", ["text"] = prompt ?? string.Empty },
+                        new JsonObject
+                        {
+                            ["type"] = "input_audio",
+                            ["input_audio"] = new JsonObject
+                            {
+                                ["data"] = Convert.ToBase64String(wav),
+                                ["format"] = "wav",
+                            },
+                        },
+                    },
+                },
+            },
+            ["stream"] = false,
+            ["temperature"] = 0,
+        };
+
+        await using var backendResponse = await InvokeBackendAsync(
+            alias,
+            appId,
+            "chat/completions",
+            Encoding.UTF8.GetBytes(chatPayload.ToJsonString()),
+            stream: false,
+            ModelHostConstants.CapabilityAsr,
+            cancellationToken).ConfigureAwait(false);
+        var bytes = backendResponse.Buffer ?? [];
+        string content;
+        string? reasoning = null;
+        int? promptTokens = null, completionTokens = null, totalTokens = null;
+        try
+        {
+            using var document = JsonDocument.Parse(bytes);
+            var message = document.RootElement.GetProperty("choices")[0].GetProperty("message");
+            content = message.TryGetProperty("content", out var contentElement) ? contentElement.GetString() ?? string.Empty : string.Empty;
+            if (message.TryGetProperty("reasoning_content", out var reasoningElement))
+            {
+                reasoning = reasoningElement.GetString();
+            }
+
+            if (document.RootElement.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+            {
+                promptTokens = ReadInt(usage, "prompt_tokens");
+                completionTokens = ReadInt(usage, "completion_tokens");
+                totalTokens = ReadInt(usage, "total_tokens");
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or IndexOutOfRangeException or InvalidOperationException)
+        {
+            throw ModelHostException.BackendError("实时转写后端响应格式不合法。");
+        }
+
+        var (text, language) = AsrTextParser.Parse(content, reasoning);
+        return new AsrTranscribeResult(text, AsrTextParser.NormalizeLanguage(language), promptTokens, completionTokens, totalTokens);
+    }
+
+    private static int? ReadInt(JsonObject root, string name)
+    {
+        var node = root[name];
+        return node is JsonValue value && value.TryGetValue<int>(out var number) ? number : null;
+    }
+
+    private static int? ReadInt(JsonElement root, string name)
+    {
+        return root.TryGetProperty(name, out var value) && value.TryGetInt32(out var number) ? number : null;
+    }
+
+    private sealed record StreamItem(byte[]? Pcm, bool End)
+    {
+        public static StreamItem Finished { get; } = new(null, true);
+
+        public static StreamItem Audio(byte[] pcm) => new(pcm, false);
     }
 
     private static string? ReadString(JsonObject root, string name)

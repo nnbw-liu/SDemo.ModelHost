@@ -15,6 +15,8 @@ public static class ModelHostConstants
     public const string AudioTranscriptionsPath = "/v1/audio/transcriptions";
     public const string AudioSpeechPath = "/v1/audio/speech";
     public const string RerankPath = "/v1/ext/rerank";
+    public const string AsrStreamPath = "/v1/ext/asr/stream";
+
 
     public const string RequestIdHeader = "X-SDemo-Request-Id";
     public const string CloudConsentHeader = "X-SDemo-Cloud-Consent";

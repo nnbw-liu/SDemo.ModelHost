@@ -186,6 +186,26 @@ internal static class WavFormat
         var duration = dataSize / (double)byteRate;
         return new WavInfo(sampleRate, channels, bitsPerSample, Math.Max(0, duration));
     }
+
+    public static byte[] WrapPcm16kMono(byte[] pcm)
+    {
+        var result = new byte[44 + pcm.Length];
+        Encoding.ASCII.GetBytes("RIFF").CopyTo(result, 0);
+        BitConverter.GetBytes(36 + pcm.Length).CopyTo(result, 4);
+        Encoding.ASCII.GetBytes("WAVE").CopyTo(result, 8);
+        Encoding.ASCII.GetBytes("fmt ").CopyTo(result, 12);
+        BitConverter.GetBytes(16).CopyTo(result, 16);
+        BitConverter.GetBytes((short)1).CopyTo(result, 20);
+        BitConverter.GetBytes((short)1).CopyTo(result, 22);
+        BitConverter.GetBytes(16000).CopyTo(result, 24);
+        BitConverter.GetBytes(32000).CopyTo(result, 28);
+        BitConverter.GetBytes((short)2).CopyTo(result, 32);
+        BitConverter.GetBytes((short)16).CopyTo(result, 34);
+        Encoding.ASCII.GetBytes("data").CopyTo(result, 36);
+        BitConverter.GetBytes(pcm.Length).CopyTo(result, 40);
+        pcm.CopyTo(result, 44);
+        return result;
+    }
 }
 
 internal static class AsrTextParser

@@ -33,6 +33,15 @@
   - 注意：Qwen3-Reranker 的 GGUF 默认 pooling 为 `rank`，llama.cpp 对 `/v1/embeddings` 会报 “Pooling type 'rank' does not produce embeddings”；真实 embedding 模型按其默认 pooling，特殊模型才需 `--pooling mean`。
 - **ASR**：`Qwen3-ASR-0.6B Q8_0 + mmproj BF16`，输入 `Apps/Meeting/.artifacts/audio/meeting-zh.wav`（约 90 秒），`POST /v1/audio/transcriptions`（`response_format=verbose_json`）返回完整中文转写文本；首次含模型加载约数秒，转写单次约 4 秒。
 
+## 实时转写流（2026-12-23 追加）
+
+- 新增 `POST /v1/ext/asr/stream`（NDJSON；契约见主仓 `docs/contracts/model-host-protocol.md` §5.3）。
+- 请求：`start`（model/language/prompt/sampleRate=16000/channels=1/bits=16）→ 多个 `audio`（base64 PCM s16le）→ `end`；响应逐行 flush：`ready` / `partial` / `final` / `error` / `done`。
+- 算法：按句累积 PCM；首次 2 秒出字、之后每约 1.5 秒用整句重跑 ASR（上下文随整句增长），文本变化即发 `partial`（整句替换 + `stableText` 公共前缀）；静音 ≥1.1 秒或 15 秒上限时做定稿 `final` 并进入下一句；`end` 强制定稿。
+- 实机（Vulkan0 + Qwen3-ASR 0.6B，输入 `meeting-zh.wav` 前 7 秒分片）：输出同一 `u1` 的 revision 1→4 逐步修订，例如
+  `我们先过一下本周的。` → `我们先过一下本周的三件事。` → `…第一件是发布窗口。` → `我们先过一下本周的三件事：第一件是发布窗口，运维。`，最后 `final` 定稿含“运维提出”，`done` 结束。
+- Meeting 已接入：`ModelHostAsrProvider`（同步整文件 + 实时流）、`DualTrackRecorder` 麦克风轨实时 PCM tap、`RecordingCoordinator` 同句修订快照、`RecordPanel` 边说边显示；停录后仍走 ModelHost `/v1/audio/transcriptions` 整场落库。
+
 ## 已知限制
 
 - 同步音频转写仅支持 WAV；`/v1/ext/jobs` 长任务在 M2。

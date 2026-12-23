@@ -16,6 +16,7 @@
 - `POST /v1/embeddings`（本地 embedding 模式 / 云端 OpenAI 兼容转发）
 - `POST /v1/ext/rerank`（Cohere/vLLM 形状；本地 llama.cpp `--reranking` / 云端转发；按分数降序、`top_n`、`return_documents`）
 - `POST /v1/audio/transcriptions`（multipart；本地 Qwen3-ASR：llama.cpp + `--mmproj` / `input_audio`；支持 `json` / `text` / `verbose_json`）
+- `POST /v1/ext/asr/stream`（NDJSON 实时转写：16k 单声道 s16le PCM 分片进、`partial` 整句修订 + `stableText` + `final` 出；同句随上下文不断重转覆盖）
 - `POST /v1/audio/speech` 暂返回 501
 - 本地 llama.cpp 子进程隔离、启动就绪探测、崩溃后重启、退出清理；本地别名支持 `chat / embedding / rerank / asr` 模式
 - 本地请求调度：按别名串行并发、优先级（chat > embedding/rerank > asr）、单应用/全局排队上限（429 `MODELHOST_BUSY`）、排队取消

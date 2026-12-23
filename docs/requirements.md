@@ -23,6 +23,7 @@
 | 编号 | 项 | 状态 |
 | --- | --- | --- |
 | MH-12 | `/v1/audio/transcriptions`（Qwen3-ASR via llama.cpp + `--mmproj`，multipart，`verbose_json` 带 segments） | ✅ |
+| MH-12b | `POST /v1/ext/asr/stream`（NDJSON 实时转写流：PCM 分片进，同句 `partial` 上下文重转修订 + `stableText`，静音/15s 定稿 `final`） | ✅ |
 | MH-13 | `/v1/ext/rerank`（Cohere/vLLM 形状；本地 `--reranking` / 云端转发；分数降序、`top_n`、`return_documents`） | ✅ |
 | MH-15 | 本地别名模式：`chat / embedding / rerank / asr`；`--pooling` 可选；schema v3 迁移（v1/v2 就地补列） | ✅ |
 | MH-16 | 本地请求调度：按别名并发上限、优先级（chat > embedding/rerank > asr）、单应用/全局排队上限、429 `MODELHOST_BUSY`、取消排队项 | ✅ |
