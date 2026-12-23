@@ -39,13 +39,15 @@ dotnet test tests\SDemo.ModelHost.Tests\SDemo.ModelHost.Tests.csproj -c Release
 
 ## 合并的 llama.cpp 运行时（OpenVINO + Vulkan 同一二进制）
 
-ModelHost 默认使用：
+运行时随软件一起分发，不再放到 `%LOCALAPPDATA%` 外部目录：
 
-```
-%LOCALAPPDATA%\SDemo\ModelHost\runtimes\llama.cpp\win-x64-openvino-vulkan\
-```
+- 仓内源目录：`ModelHost\runtimes\llama.cpp\win-x64-openvino-vulkan\`（被 `.gitignore` 忽略，大文件不进 git）
+- 构建时由 `Directory.Build.targets` 自动复制到 Host / Manager 输出目录：
+  `src\SDemo.ModelHost.Host\bin\Release\net10.0\runtimes\llama.cpp\win-x64-openvino-vulkan\` 与
+  `src\SDemo.ModelHost.Manager\bin\Release\net10.0-windows10.0.19041.0\runtimes\llama.cpp\win-x64-openvino-vulkan\`
+- ModelHost 只从自身软件目录的 `runtimes\` 启动 `llama-server.exe` / `llama-tts.exe`；每个子进程都带随机 `--api-key`，只有 ModelHost 持密钥转发，其他软件不能直接调用本地模型端口。
 
-把官方 OpenVINO 发行包与 Vulkan 后端 DLL 合到同一目录即可让一个 `llama-server.exe` 同时列出 `Vulkan0` 与 `OPENVINO0/1/2`（已验证 `--list-devices` 和各后端 `llama-bench` 推理）：
+把官方 OpenVINO 发行包与 Vulkan 后端 DLL 合到仓内运行时目录即可让一个 `llama-server.exe` 同时列出 `Vulkan0` 与 `OPENVINO0/1/2`（已验证 `--list-devices` 和各后端 `llama-bench` 推理）：
 
 ```powershell
 pwsh tools\setup-llama-runtime.ps1 `

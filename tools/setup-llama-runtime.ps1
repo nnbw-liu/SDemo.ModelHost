@@ -8,8 +8,8 @@ param(
     # 兼容旧布局的单独 ggml-vulkan.dll 路径。
     [string]$VulkanBackendDll = "",
 
-    # 合并后的运行时目录（默认即 ModelHost 的默认本地运行时目录）。
-    [string]$Destination = "$env:LOCALAPPDATA\SDemo\ModelHost\runtimes\llama.cpp\win-x64-openvino-vulkan",
+    # 合并后的运行时目录（默认在 ModelHost 仓内，构建时随 Host/Manager 复制到输出 runtimes\ 下）。
+    [string]$Destination = (Join-Path (Split-Path $PSScriptRoot -Parent) "runtimes\llama.cpp\win-x64-openvino-vulkan"),
 
     [switch]$Force
 )

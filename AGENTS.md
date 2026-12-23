@@ -37,6 +37,11 @@
 
 依赖方向单向：`Contracts ← Storage ← Core ← CloudProviders / Host`；`LocalRuntimes` 只依赖 `Contracts`。
 
+## 运行时边界
+
+- llama.cpp 运行时（OpenVINO + Vulkan）放在仓内 `runtimes\llama.cpp\win-x64-openvino-vulkan\`（gitignore），构建自动复制到 Host/Manager 输出目录；默认路径取 `AppContext.BaseDirectory\runtimes\...`，不再落 `%LOCALAPPDATA%`。
+- 每个 `llama-server.exe` 启动随机 `--api-key`，ModelHost 内部带 Bearer 调用；其他软件不得直接调用本地模型（Meeting 已移除本地 whisper/qwen 直调回落，全部经 ModelHost）。
+
 ## 命令
 
 ```powershell

@@ -12,8 +12,9 @@ internal static class LocalTtsRunner
         string? requestVoice,
         CancellationToken cancellationToken)
     {
-        var runtimeDir = alias.LocalRuntimeDirectory
-            ?? throw ModelHostException.BackendUnavailable("本地 TTS 运行时目录未配置。");
+        var runtimeDir = !string.IsNullOrWhiteSpace(alias.LocalRuntimeDirectory) && Directory.Exists(alias.LocalRuntimeDirectory)
+            ? alias.LocalRuntimeDirectory!
+            : ModelHostPaths.DefaultLlamaRuntimeDirectory;
         var executable = Path.Combine(runtimeDir, OperatingSystem.IsWindows() ? "llama-tts.exe" : "llama-tts");
         if (!File.Exists(executable))
         {

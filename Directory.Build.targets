@@ -1,0 +1,20 @@
+<Project>
+
+  <!--
+    把随软件分发的 llama.cpp 混合运行时（OpenVINO + Vulkan）复制到 Host / Manager 构建输出：
+    <输出目录>\runtimes\llama.cpp\win-x64-openvino-vulkan\
+    运行时目录本身被 .gitignore 忽略，不入 git；大文件只在本地/安装包中。
+  -->
+  <Target Name="CopyBundledLlamaRuntime"
+          AfterTargets="Build"
+          Condition="'$(MSBuildProjectName)' == 'SDemo.ModelHost.Host' Or '$(MSBuildProjectName)' == 'SDemo.ModelHost.Manager'">
+    <ItemGroup>
+      <_LlamaRuntimeFiles Include="$(MSBuildProjectDirectory)\..\..\runtimes\llama.cpp\win-x64-openvino-vulkan\**\*" />
+    </ItemGroup>
+    <Copy Condition="'@(_LlamaRuntimeFiles)' != ''"
+          SourceFiles="@(_LlamaRuntimeFiles)"
+          DestinationFiles="@(_LlamaRuntimeFiles->'$(OutDir)runtimes\llama.cpp\win-x64-openvino-vulkan\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

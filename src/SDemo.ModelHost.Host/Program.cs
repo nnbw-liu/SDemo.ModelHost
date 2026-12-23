@@ -107,7 +107,7 @@ if (options.AddLocalAlias is { Length: > 0 } localAliasId)
     var capabilities = ParseList(options.Capabilities, [defaultCapability]);
     var apps = ParseList(options.Apps, ModelHostConstants.ProvisionedApps);
     var runtimeDirectory = string.IsNullOrWhiteSpace(options.RuntimeDirectory)
-        ? ModelHostPaths.DefaultLlamaRuntimeDirectory(options.LocalDataDirectory)
+        ? ModelHostPaths.DefaultLlamaRuntimeDirectory
         : options.RuntimeDirectory;
     store.UpsertLocalAlias(new LocalAliasInput(
         localAliasId,

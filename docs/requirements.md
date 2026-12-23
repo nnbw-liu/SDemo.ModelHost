@@ -40,6 +40,6 @@
 ## 当前约束
 
 - 本机无 GitHub 远端 `SDemo.ModelHost` 仓；当前为本地独立 git 仓。远端创建后由主仓登记 submodule 并 bump 指针。
-- 本地 llama.cpp 混合运行时由官方 `llama-b13435-bin-win-openvino-2026.5.1-x64` + Vulkan `ggml-vulkan.dll` 组成；同一 build 的 Vulkan 官方包下载受限时脚本兼容单独的 Vulkan 后端 DLL。
+- 本地 llama.cpp 混合运行时由官方 `llama-b13435-bin-win-openvino-2026.5.1-x64` + Vulkan `ggml-vulkan.dll` 组成；运行时随软件放在仓内 `runtimes/` 并由构建复制到 Host/Manager 输出 `runtimes/`，不再使用 `%LOCALAPPDATA%\SDemo\ModelHost\runtimes`；每个本地 llama-server 启动带随机 `--api-key`，只允许 ModelHost 自身转发。
 - OpenVINO 后端实际设备由 `GGML_OPENVINO_DEVICE` 环境变量决定（`--device OPENVINO*` 需匹配），已做进别名配置 `--openvino-device`。
 - 同步 ASR 当前只接受 WAV（`RIFF/WAVE`）；长音频请等 M2 的 `/v1/ext/jobs` 或由调用方切片。

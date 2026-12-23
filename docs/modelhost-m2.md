@@ -41,6 +41,13 @@
 - 模型仓：`%LOCALAPPDATA%\SDemo\ModelHost\models\models.json`；`--import-model <id> --file <path> [--sha256 <hex>] [--url <url>] [--mmproj-file <path>] [--mmproj-sha256 <hex>]` 复制到模型目录并校验/写清单；`--download-model <id>` 按清单 url 下载到临时文件、校验 sha256 后落地；`--verify-models` 同时校验清单与本地别名文件。
 - 单测：**28/28 通过**（新增管理页/管理 API 独立 token 鉴权；模型仓导入/校验/篡改检测）。
 
+## 运行时内置与本地模型独占（2026-12-23 追加）
+
+- llama.cpp 混合运行时从 `%LOCALAPPDATA%\SDemo\ModelHost\runtimes\...` 迁入 ModelHost 仓内 `runtimes\llama.cpp\win-x64-openvino-vulkan\`，由 `Directory.Build.targets` 自动复制到 Host / Manager 构建输出 `runtimes\...`；`ModelHostPaths.DefaultLlamaRuntimeDirectory` 改为 `AppContext.BaseDirectory\runtimes\...`，旧别名记录若指向不存在的旧目录会自动回落到随包运行时。
+- 本地 `llama-server.exe` 启动追加随机 `--api-key`，健康检查与推理请求统一带 Bearer；其他软件无法直接调用本地模型端口。
+- Meeting 移除本地模型直调路径：`MeetingHost.CreateRecordingProvider` 只返回 `ModelHostAsrProvider`（ModelHost 不可用时明确报错，不再回落 Qwen3-ASR/whisper）；CLI 的本地引擎（whisper/qwen3/chat-audio）也拒绝并提示 `--engine modelhost`。
+- 冒烟：使用构建输出内的随包运行时（Vulkan0 + chat.default）完成 `/v1/chat/completions`，返回 `ok`，冷启动总耗时约 24.6s。
+
 ## 原生 WPF 管理台（2026-12-23 追加）
 
 - 新增 `src/SDemo.ModelHost.Manager`（`net10.0-windows10.0.19041.0` / `UseWPF`），输出 `SDemo.ModelHost.Manager.exe`。

@@ -27,9 +27,10 @@ public static class ModelHostPaths
 
     public static string RuntimesDirectory(string localDataDirectory) => Path.Combine(localDataDirectory, "runtimes");
 
-    /// <summary>默认的混合后端 llama.cpp 运行时目录（OpenVINO + Vulkan）。</summary>
-    public static string DefaultLlamaRuntimeDirectory(string localDataDirectory) => Path.Combine(
-        RuntimesDirectory(localDataDirectory),
+    /// <summary>随 ModelHost 软件一起打包的混合后端 llama.cpp 运行时目录（OpenVINO + Vulkan）。</summary>
+    public static string DefaultLlamaRuntimeDirectory => Path.Combine(
+        AppContext.BaseDirectory,
+        "runtimes",
         "llama.cpp",
         "win-x64-openvino-vulkan");
 

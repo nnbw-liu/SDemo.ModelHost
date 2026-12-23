@@ -39,7 +39,7 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
 
     public LlamaBackendInvoker(string localDataDirectory, LlamaBackendOptions? options = null)
     {
-        _defaultRuntimeDirectory = ModelHostPaths.DefaultLlamaRuntimeDirectory(localDataDirectory);
+        _defaultRuntimeDirectory = ModelHostPaths.DefaultLlamaRuntimeDirectory;
         _options = options ?? new LlamaBackendOptions();
     }
 
@@ -58,6 +58,7 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
 
         var url = $"http://127.0.0.1:{session.Port}/v1/{endpoint.TrimStart('/')}";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.ApiKey);
         var content = new ByteArrayContent(requestBody);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
         request.Content = content;
@@ -163,9 +164,9 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
             throw ModelHostException.BackendUnavailable($"未支持的本地运行时：{alias.LocalRuntime}");
         }
 
-        var runtimeDir = string.IsNullOrWhiteSpace(alias.LocalRuntimeDirectory)
-            ? _defaultRuntimeDirectory
-            : alias.LocalRuntimeDirectory!;
+        var runtimeDir = !string.IsNullOrWhiteSpace(alias.LocalRuntimeDirectory) && Directory.Exists(alias.LocalRuntimeDirectory)
+            ? alias.LocalRuntimeDirectory!
+            : _defaultRuntimeDirectory;
         var executable = Path.Combine(runtimeDir, OperatingSystem.IsWindows() ? "llama-server.exe" : "llama-server");
         if (!File.Exists(executable))
         {
@@ -195,6 +196,7 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
         }
 
         var port = FindFreePort();
+        var apiKey = ModelHostIds.NewToken();
         var contextSize = alias.LocalContextSize is > 0
             ? alias.LocalContextSize.Value
             : mode == ModelHostConstants.LocalModeAsr ? 8192 : 0;
@@ -204,6 +206,7 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
             "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "--model", alias.LocalModelPath!,
             "--alias", alias.Id,
+            "--api-key", apiKey,
             "--no-webui",
         };
         if (!string.IsNullOrWhiteSpace(alias.LocalDevice))
@@ -285,7 +288,7 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
-        var session = new Session(alias.Id, port, process, lines, Fingerprint(alias));
+        var session = new Session(alias.Id, port, process, lines, Fingerprint(alias), apiKey);
         _options.Log?.Invoke(
             $"启动 llama.cpp：alias={alias.Id} port={port} mode={mode} device={alias.LocalDevice ?? "(auto)"} "
             + $"openvino={alias.LocalOpenVinoDevice ?? "(env)"}");
@@ -305,6 +308,7 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/health");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                 using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
@@ -397,13 +401,14 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
         private readonly ConcurrentQueue<string> _lines;
         private int _stopped;
 
-        public Session(string aliasId, int port, Process process, ConcurrentQueue<string> lines, string fingerprint)
+        public Session(string aliasId, int port, Process process, ConcurrentQueue<string> lines, string fingerprint, string apiKey)
         {
             AliasId = aliasId;
             Port = port;
             _process = process;
             _lines = lines;
             Fingerprint = fingerprint;
+            ApiKey = apiKey;
         }
 
         public string AliasId { get; }
@@ -411,6 +416,8 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
         public int Port { get; }
 
         public string Fingerprint { get; }
+
+        public string ApiKey { get; }
 
         public bool IsAlive
         {
