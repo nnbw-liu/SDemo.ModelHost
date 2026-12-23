@@ -14,6 +14,7 @@ public static class ModelHostConstants
     public const string EmbeddingsPath = "/v1/embeddings";
     public const string AudioTranscriptionsPath = "/v1/audio/transcriptions";
     public const string AudioSpeechPath = "/v1/audio/speech";
+    public const string RerankPath = "/v1/ext/rerank";
 
     public const string RequestIdHeader = "X-SDemo-Request-Id";
     public const string CloudConsentHeader = "X-SDemo-Cloud-Consent";
@@ -32,6 +33,22 @@ public static class ModelHostConstants
 
     /// <summary>默认同步请求体上限（16 MB）。</summary>
     public const int MaxRequestBytes = 16 * 1024 * 1024;
+
+    /// <summary>同步音频转写请求体上限（100 MB，protocol §4.3）。</summary>
+    public const int MaxAudioRequestBytes = 100 * 1024 * 1024;
+
+    public const string LocalModeChat = "chat";
+    public const string LocalModeEmbedding = "embedding";
+    public const string LocalModeRerank = "rerank";
+    public const string LocalModeAsr = "asr";
+
+    public static readonly string[] LocalModes =
+    [
+        LocalModeChat,
+        LocalModeEmbedding,
+        LocalModeRerank,
+        LocalModeAsr,
+    ];
 
     /// <summary>默认本地推理启动等待（120 秒；大模型冷启动可能较慢）。</summary>
     public const int DefaultStartupTimeoutMs = 120_000;

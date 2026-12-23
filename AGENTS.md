@@ -9,17 +9,18 @@
 - 设计：[../docs/model-host-design.md](../docs/model-host-design.md)
 - 线协议：[../docs/contracts/model-host-protocol.md](../docs/contracts/model-host-protocol.md)
 
-## 现状（2026-12-22）
+## 现状（2026-12-23）
 
-🚧 **M0 骨架已落地（构建 + 12 单测通过）**：
+✅ **M0 完成 + M1 本地能力落地（构建 0 warning + 20 单测通过）**：
 - 回环 HTTP（仅 `127.0.0.1`，拒绝非回环 Host）；`/v1/health` 免鉴权，其余 `/v1/*` 校验 Bearer per-app token。
 - token 文件落 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost\tokens\<appId>.token`，DB 只存 SHA-256；`--issue-token` 轮换后旧 token 立即失效。
-- SQLite 存别名/ACL/Provider/审计；审计只记元数据，不记正文/Key；密钥 DPAPI 落 `secrets.dat`。
-- `GET /v1/models`（按 appId 过滤，带 `sdemo.capabilities/backend`）、`POST /v1/chat/completions`、`POST /v1/embeddings`。
-- 本地 llama.cpp：子进程隔离 + 指定设备 + 启动就绪 + 崩溃重启 + 退出清理；**同一二进制支持 OpenVINO（CPU/GPU/NPU，经 `GGML_OPENVINO_DEVICE` 选择）与 Vulkan（`--device Vulkan0`）**。
+- SQLite schema v3 存别名/ACL/Provider/审计；审计只记元数据，不记正文/Key；密钥 DPAPI 落 `secrets.dat`。
+- 端点：`GET /v1/models`、`POST /v1/chat/completions`、`POST /v1/embeddings`、`POST /v1/ext/rerank`、`POST /v1/audio/transcriptions`（`json`/`text`/`verbose_json`）；`/v1/audio/speech` 仍 501。
+- 本地 llama.cpp：子进程隔离 + 指定设备 + 启动就绪 + 崩溃重启 + 退出清理；模式 `chat/embedding/rerank/asr`（`--mmproj`/`--pooling`）；**同一二进制支持 OpenVINO（CPU/GPU/NPU，经 `GGML_OPENVINO_DEVICE` 选择）与 Vulkan（`--device Vulkan0`）**。
+- 本地调度：按别名串行并发、优先级（chat > embedding/rerank > asr）、全局/单应用排队上限（429 `MODELHOST_BUSY`）、排队取消。
 - 云端：OpenAI 兼容转发，强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退。
 - 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase/tokenDirectory/modelHostProtocolVersion`）。
-- 未做：ASR/TTS、rerank、异步 jobs、非 OpenAI 云形状适配、管理 UI；详见 [docs/requirements.md](docs/requirements.md)。
+- 未做：应用侧客户端与 Planner/KB/Meeting/Agent 接入、whisper.cpp ASR、云端 ASR 适配、`/v1/ext/jobs`、TTS、管理 UI；详见 [docs/requirements.md](docs/requirements.md) 与 [docs/modelhost-m1.md](docs/modelhost-m1.md)。
 
 ## 工程结构
 
@@ -59,5 +60,7 @@ pwsh tools\setup-llama-runtime.ps1   # 合并 OpenVINO + Vulkan 运行时到默�
 | --- | --- |
 | 协议面 / 错误码 / 验收 | [../docs/contracts/model-host-protocol.md](../docs/contracts/model-host-protocol.md) |
 | 边界与目录 / 分期 | [../docs/model-host-design.md](../docs/model-host-design.md) |
-| M0 需求与待办 | [docs/requirements.md](docs/requirements.md) |
+| 需求与待办 | [docs/requirements.md](docs/requirements.md) |
+| M0 验证 | [docs/modelhost-m0.md](docs/modelhost-m0.md) |
+| M1 验证 | [docs/modelhost-m1.md](docs/modelhost-m1.md) |
 | 使用说明 / 运行时合并 | [README.md](README.md) |

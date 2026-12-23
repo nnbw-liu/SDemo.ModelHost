@@ -6,19 +6,23 @@
 - 线协议：[../docs/contracts/model-host-protocol.md](../docs/contracts/model-host-protocol.md)
 - 工作区入口：[AGENTS.md](AGENTS.md)
 
-## 当前状态（M0 骨架）
+## 当前状态（M0 + M1 本地能力）
 
 - 回环 HTTP（仅 `127.0.0.1`，拒绝非回环 Host）
 - per-app Bearer token（SHA-256 存库、文件落 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost\tokens\`，支持轮换）
 - SQLite 别名 / ACL / Provider / 审计（`%APPDATA%\SDemo\ModelHost\modelhost.db`，不存正文与 Key）
 - `GET /v1/models`（按 appId 过滤，带 `sdemo.capabilities/backend`）
 - `POST /v1/chat/completions`（本地 llama.cpp + 云端 OpenAI 兼容转发；支持 SSE 透传）
-- `POST /v1/embeddings`（同一通路的本地/云端转发）
-- 本地 llama.cpp 子进程隔离、启动就绪探测、崩溃后重启、退出清理
+- `POST /v1/embeddings`（本地 embedding 模式 / 云端 OpenAI 兼容转发）
+- `POST /v1/ext/rerank`（Cohere/vLLM 形状；本地 llama.cpp `--reranking` / 云端转发；按分数降序、`top_n`、`return_documents`）
+- `POST /v1/audio/transcriptions`（multipart；本地 Qwen3-ASR：llama.cpp + `--mmproj` / `input_audio`；支持 `json` / `text` / `verbose_json`）
+- `POST /v1/audio/speech` 暂返回 501
+- 本地 llama.cpp 子进程隔离、启动就绪探测、崩溃后重启、退出清理；本地别名支持 `chat / embedding / rerank / asr` 模式
+- 本地请求调度：按别名串行并发、优先级（chat > embedding/rerank > asr）、单应用/全局排队上限（429 `MODELHOST_BUSY`）、排队取消
 - 云端别名强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退
 - 密钥 DPAPI（CurrentUser）加密到 `%LOCALAPPDATA%\SDemo\ModelHost\secrets.dat`
 - 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase`/`tokenDirectory`/`modelHostProtocolVersion`）
-- `/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/ext/rerank`、`/v1/ext/jobs` 暂返回 501 / 未实现
+- `/v1/ext/jobs`、云端 ASR 非 OpenAI 形状适配、TTS 暂未实现
 
 ## 构建与测试
 
@@ -67,6 +71,21 @@ $exe = "src\SDemo.ModelHost.Host\bin\Release\net10.0\SDemo.ModelHost.exe"
   --model "D:\models\Qwen3-4B-Q4_K_M.gguf" `
   --device OPENVINO2 --openvino-device NPU --ctx 8192 --apps sdemo.agent
 
+# 本地 embedding / rerank（--mode 决定 llama-server 启动参数；--pooling 仅在模型默认 pooling 不适配时指定）
+& $exe --add-local-alias embed.default `
+  --mode embedding --model "D:\models\bge-m3-Q8_0.gguf" --device Vulkan0 `
+  --apps sdemo.kb
+
+& $exe --add-local-alias rerank.default `
+  --mode rerank --model "D:\models\Qwen3-Reranker-0.6B-Q8_0.gguf" --device Vulkan0 `
+  --apps sdemo.kb
+
+# 本地 ASR（Qwen3-ASR 需要主 GGUF + mmproj；--ngl 默认 99，可按机器调整）
+& $exe --add-local-alias asr.local `
+  --mode asr --model "D:\models\Qwen3-ASR-0.6B-Q8_0.gguf" `
+  --mmproj "D:\models\mmproj-Qwen3-ASR-0.6B-BF16.gguf" `
+  --device Vulkan0 --ctx 8192 --apps sdemo.meeting --timeout 300
+
 # 2) 注册云端 OpenAI 兼容别名（Key 经 DPAPI 加密）
 & $exe --add-cloud-alias chat.cloud `
   --base-url "https://api.deepseek.com/v1" --upstream-model "deepseek-chat" `
@@ -81,12 +100,21 @@ $exe = "src\SDemo.ModelHost.Host\bin\Release\net10.0\SDemo.ModelHost.exe"
 
 首次启动会给白名单应用各签发 token 文件；`--issue-token <appId>` 可单独签发/轮换，`--remove-alias <id>` 删除别名。
 
+本地模式说明：
+
+- `chat`：`/v1/chat/completions`
+- `embedding`：llama-server 加 `--embedding`；部分 reranker/特殊模型默认 pooling 为 `rank`，用于 embedding 时加 `--pooling mean`
+- `rerank`：llama-server 加 `--reranking`，走 `POST /v1/ext/rerank`
+- `asr`：llama-server 加 `--mmproj <音频投影> --jinja`，ModelHost 把 WAV 包成 `input_audio` 调 `/v1/chat/completions`，对外暴露 `POST /v1/audio/transcriptions`
+
 客户端调用：
 
 ```text
 Authorization: Bearer <token>
 POST http://127.0.0.1:<port>/v1/chat/completions
 POST http://127.0.0.1:<port>/v1/embeddings
+POST http://127.0.0.1:<port>/v1/ext/rerank
+POST http://127.0.0.1:<port>/v1/audio/transcriptions   # multipart/form-data
 GET  http://127.0.0.1:<port>/v1/models
 ```
 

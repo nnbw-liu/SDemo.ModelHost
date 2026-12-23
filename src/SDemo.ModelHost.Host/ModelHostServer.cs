@@ -15,9 +15,12 @@ namespace SDemo.ModelHost.Host;
 /// </summary>
 public sealed class ModelHostServer : IDisposable
 {
+    private const int MaxRerankDocuments = 512;
+
     private readonly ModelHostService _service;
     private readonly IBackendInvoker _localBackend;
     private readonly IBackendInvoker _cloudBackend;
+    private readonly LocalRequestScheduler _scheduler;
     private readonly Action<string>? _log;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
@@ -29,11 +32,13 @@ public sealed class ModelHostServer : IDisposable
         ModelHostService service,
         IBackendInvoker localBackend,
         IBackendInvoker cloudBackend,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        LocalRequestScheduler? scheduler = null)
     {
         _service = service;
         _localBackend = localBackend;
         _cloudBackend = cloudBackend;
+        _scheduler = scheduler ?? new LocalRequestScheduler();
         _log = log;
     }
 
@@ -213,8 +218,17 @@ public sealed class ModelHostServer : IDisposable
                     return;
 
                 case "/v1/audio/transcriptions" when IsPost(request):
+                    call.ShouldAudit = true;
+                    await HandleAsrAsync(request, response, call).ConfigureAwait(false);
+                    return;
+
                 case "/v1/audio/speech" when IsPost(request):
-                    throw ModelHostException.NotImplemented("该音频能力尚未实现。");
+                    throw ModelHostException.NotImplemented("TTS 能力尚未实现。");
+
+                case "/v1/ext/rerank" when IsPost(request):
+                    call.ShouldAudit = true;
+                    await HandleRerankAsync(request, response, call).ConfigureAwait(false);
+                    return;
 
                 default:
                     throw new ModelHostException(ModelHostErrorCodes.BadRequest, $"未知路径：{path}", 404);
@@ -261,6 +275,7 @@ public sealed class ModelHostServer : IDisposable
                         call.PromptTokens,
                         call.CompletionTokens,
                         call.TotalTokens,
+                        call.AudioSeconds,
                         null,
                         call.BytesIn,
                         call.BytesOut,
@@ -325,13 +340,15 @@ public sealed class ModelHostServer : IDisposable
         root["model"] = call.IsCloud ? alias.UpstreamModel : alias.Id;
         var upstreamBody = Encoding.UTF8.GetBytes(root.ToJsonString());
 
-        var invoker = call.IsCloud ? _cloudBackend : _localBackend;
-        await using var backendResponse = await invoker.InvokeAsync(
+        using var streamCts = new CancellationTokenSource();
+        await using var backendResponse = await InvokeBackendAsync(
             alias,
+            call.AppId!,
             upstreamEndpoint,
             upstreamBody,
             stream,
-            CancellationToken.None).ConfigureAwait(false);
+            requiredCapability,
+            streamCts.Token).ConfigureAwait(false);
 
         if (stream)
         {
@@ -354,6 +371,7 @@ public sealed class ModelHostServer : IDisposable
             }
             catch (Exception ex) when (ex is IOException or HttpRequestException or ObjectDisposedException)
             {
+                streamCts.Cancel();
                 _log?.Invoke($"流式转发中断：path={path}");
             }
             finally
@@ -378,6 +396,360 @@ public sealed class ModelHostServer : IDisposable
             await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
             response.Close();
         }
+    }
+
+    private Task<BackendResponse> InvokeBackendAsync(
+        AliasRecord alias,
+        string appId,
+        string endpoint,
+        byte[] requestBody,
+        bool stream,
+        string capability,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(alias.Backend, ModelHostConstants.BackendCloud, StringComparison.Ordinal))
+        {
+            return _cloudBackend.InvokeAsync(alias, endpoint, requestBody, stream, cancellationToken);
+        }
+
+        var priority = LocalRequestScheduler.PriorityFor(capability);
+        return _scheduler.RunAsync(
+            alias.Id,
+            appId,
+            priority,
+            token => _localBackend.InvokeAsync(alias, endpoint, requestBody, stream, token),
+            cancellationToken);
+    }
+
+    private async Task HandleRerankAsync(HttpListenerRequest request, HttpListenerResponse response, CallContext call)
+    {
+        var body = await ReadBodyAsync(request).ConfigureAwait(false);
+        call.BytesIn = body.Length;
+
+        var root = JsonNode.Parse(body) as JsonObject
+            ?? throw ModelHostException.BadRequest("请求体必须是 JSON 对象。");
+        var modelId = ReadString(root, "model");
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            throw ModelHostException.BadRequest("缺少 model 字段。");
+        }
+
+        call.AliasId = modelId;
+        var query = ReadString(root, "query");
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            throw ModelHostException.BadRequest("缺少 query 字段。");
+        }
+
+        if (root["documents"] is not JsonArray documentArray)
+        {
+            throw ModelHostException.BadRequest("documents 必须是字符串数组。");
+        }
+
+        if (documentArray.Count > MaxRerankDocuments)
+        {
+            throw ModelHostException.PayloadTooLarge($"documents 超过上限（{MaxRerankDocuments}）。");
+        }
+
+        var documents = new List<string>(documentArray.Count);
+        foreach (var node in documentArray)
+        {
+            var text = node is JsonValue value && value.TryGetValue<string>(out var item) ? item : null;
+            if (text is null)
+            {
+                throw ModelHostException.BadRequest("documents 必须是字符串数组。");
+            }
+
+            documents.Add(text);
+        }
+
+        var topN = 0;
+        if (root["top_n"] is JsonNode topNode)
+        {
+            if (topNode is not JsonValue topValue || !topValue.TryGetValue<int>(out topN) || topN <= 0)
+            {
+                throw ModelHostException.BadRequest("top_n 必须是正整数。");
+            }
+        }
+
+        var returnDocuments = false;
+        if (root["return_documents"] is JsonNode returnNode)
+        {
+            if (returnNode is not JsonValue returnValue || !returnValue.TryGetValue<bool>(out returnDocuments))
+            {
+                throw ModelHostException.BadRequest("return_documents 必须是布尔值。");
+            }
+        }
+
+        call.Consent = string.Equals(
+            request.Headers[ModelHostConstants.CloudConsentHeader]?.Trim(),
+            ModelHostConstants.CloudConsentConfirmed,
+            StringComparison.OrdinalIgnoreCase);
+        var alias = _service.ResolveAlias(call.AppId!, modelId, ModelHostConstants.CapabilityRerank);
+        call.Backend = alias.Backend;
+        call.IsCloud = string.Equals(alias.Backend, ModelHostConstants.BackendCloud, StringComparison.Ordinal);
+        call.UpstreamModel = call.IsCloud
+            ? alias.UpstreamModel ?? alias.Id
+            : Path.GetFileName(alias.LocalModelPath) ?? alias.Id;
+        if (call.IsCloud && !call.Consent)
+        {
+            throw ModelHostException.ConsentRequired("调用云端别名需要显式确认头 X-SDemo-Cloud-Consent: confirmed。");
+        }
+
+        root["model"] = call.IsCloud ? alias.UpstreamModel : alias.Id;
+        var upstreamBody = Encoding.UTF8.GetBytes(root.ToJsonString());
+
+        await using var backendResponse = await InvokeBackendAsync(
+            alias,
+            call.AppId!,
+            "rerank",
+            upstreamBody,
+            stream: false,
+            ModelHostConstants.CapabilityRerank,
+            CancellationToken.None).ConfigureAwait(false);
+        var bytes = backendResponse.Buffer ?? Array.Empty<byte>();
+        ParseUsage(bytes, call);
+
+        JsonArray normalizedResults;
+        try
+        {
+            using var document = JsonDocument.Parse(bytes);
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("results", out var results)
+                || results.ValueKind != JsonValueKind.Array)
+            {
+                throw ModelHostException.BackendError("重排后端响应缺少 results。");
+            }
+
+            var scored = new List<(int Index, double Score)>();
+            foreach (var item in results.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object
+                    || !item.TryGetProperty("index", out var indexElement)
+                    || !indexElement.TryGetInt32(out var index)
+                    || index < 0
+                    || index >= documents.Count
+                    || !item.TryGetProperty("relevance_score", out var scoreElement)
+                    || !scoreElement.TryGetDouble(out var score))
+                {
+                    continue;
+                }
+
+                scored.Add((index, score));
+            }
+
+            scored.Sort(static (left, right) =>
+            {
+                var byScore = right.Score.CompareTo(left.Score);
+                return byScore != 0 ? byScore : left.Index.CompareTo(right.Index);
+            });
+
+            if (topN > 0 && scored.Count > topN)
+            {
+                scored = scored.Take(topN).ToList();
+            }
+
+            normalizedResults = new JsonArray();
+            foreach (var (index, score) in scored)
+            {
+                var item = new JsonObject
+                {
+                    ["index"] = index,
+                    ["relevance_score"] = score,
+                };
+                if (returnDocuments)
+                {
+                    item["document"] = new JsonObject { ["text"] = documents[index] };
+                }
+
+                normalizedResults.Add(item);
+            }
+        }
+        catch (JsonException)
+        {
+            throw ModelHostException.BackendError("重排后端响应不是合法 JSON。");
+        }
+
+        var payload = new JsonObject { ["results"] = normalizedResults };
+        if (call.TotalTokens is not null || call.PromptTokens is not null)
+        {
+            payload["usage"] = new JsonObject
+            {
+                ["total_tokens"] = call.TotalTokens ?? call.PromptTokens,
+            };
+        }
+
+        var responseBytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
+        call.BytesOut = responseBytes.Length;
+        response.StatusCode = 200;
+        response.ContentType = "application/json; charset=utf-8";
+        response.ContentLength64 = responseBytes.Length;
+        await response.OutputStream.WriteAsync(responseBytes).ConfigureAwait(false);
+        response.Close();
+    }
+
+    private async Task HandleAsrAsync(HttpListenerRequest request, HttpListenerResponse response, CallContext call)
+    {
+        var body = await ReadBodyAsync(request, ModelHostConstants.MaxAudioRequestBytes).ConfigureAwait(false);
+        call.BytesIn = body.Length;
+        var parts = MultipartFormParser.Parse(body, request.ContentType);
+
+        string? Field(string name)
+        {
+            var part = parts.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.Ordinal));
+            return part is null ? null : Encoding.UTF8.GetString(part.Data).Trim();
+        }
+
+        var modelId = Field("model");
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            throw ModelHostException.BadRequest("缺少 model 字段。");
+        }
+
+        var filePart = parts.FirstOrDefault(item =>
+            string.Equals(item.Name, "file", StringComparison.Ordinal) && item.Data.Length > 0);
+        if (filePart is null)
+        {
+            throw ModelHostException.BadRequest("缺少 file 字段。");
+        }
+
+        call.AliasId = modelId;
+        call.Consent = string.Equals(
+            request.Headers[ModelHostConstants.CloudConsentHeader]?.Trim(),
+            ModelHostConstants.CloudConsentConfirmed,
+            StringComparison.OrdinalIgnoreCase);
+        var alias = _service.ResolveAlias(call.AppId!, modelId, ModelHostConstants.CapabilityAsr);
+        call.Backend = alias.Backend;
+        call.IsCloud = string.Equals(alias.Backend, ModelHostConstants.BackendCloud, StringComparison.Ordinal);
+        call.UpstreamModel = call.IsCloud
+            ? alias.UpstreamModel ?? alias.Id
+            : Path.GetFileName(alias.LocalModelPath) ?? alias.Id;
+        if (call.IsCloud)
+        {
+            if (!call.Consent)
+            {
+                throw ModelHostException.ConsentRequired("调用云端别名需要显式确认头 X-SDemo-Cloud-Consent: confirmed。");
+            }
+
+            throw ModelHostException.NotImplemented("云端音频转写转发尚未实现。");
+        }
+
+        var wav = WavFormat.Parse(filePart.Data);
+        call.AudioSeconds = Math.Round(wav.DurationSeconds, 3);
+        var prompt = Field("prompt");
+        var language = Field("language");
+        var responseFormat = (Field("response_format") ?? "json").Trim().ToLowerInvariant();
+
+        var audioBase64 = Convert.ToBase64String(filePart.Data);
+        var chatPayload = new JsonObject
+        {
+            ["model"] = alias.Id,
+            ["messages"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["role"] = "user",
+                    ["content"] = new JsonArray
+                    {
+                        new JsonObject { ["type"] = "text", ["text"] = prompt ?? string.Empty },
+                        new JsonObject
+                        {
+                            ["type"] = "input_audio",
+                            ["input_audio"] = new JsonObject
+                            {
+                                ["data"] = audioBase64,
+                                ["format"] = "wav",
+                            },
+                        },
+                    },
+                },
+            },
+            ["stream"] = false,
+            ["temperature"] = 0,
+        };
+
+        await using var backendResponse = await InvokeBackendAsync(
+            alias,
+            call.AppId!,
+            "chat/completions",
+            Encoding.UTF8.GetBytes(chatPayload.ToJsonString()),
+            stream: false,
+            ModelHostConstants.CapabilityAsr,
+            CancellationToken.None).ConfigureAwait(false);
+        var upstreamBytes = backendResponse.Buffer ?? Array.Empty<byte>();
+        ParseUsage(upstreamBytes, call);
+
+        string content;
+        string? reasoningContent = null;
+        try
+        {
+            using var document = JsonDocument.Parse(upstreamBytes);
+            var message = document.RootElement.GetProperty("choices")[0].GetProperty("message");
+            content = message.TryGetProperty("content", out var contentElement) ? contentElement.GetString() ?? string.Empty : string.Empty;
+            if (message.TryGetProperty("reasoning_content", out var reasoningElement))
+            {
+                reasoningContent = reasoningElement.GetString();
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or IndexOutOfRangeException or InvalidOperationException)
+        {
+            throw ModelHostException.BackendError("音频转写后端响应格式不合法。");
+        }
+
+        var (text, detectedLanguage) = AsrTextParser.Parse(content, reasoningContent);
+        var resolvedLanguage = AsrTextParser.NormalizeLanguage(detectedLanguage)
+                               ?? AsrTextParser.NormalizeLanguage(language)
+                               ?? "unknown";
+
+        if (responseFormat == "text")
+        {
+            var textBytes = Encoding.UTF8.GetBytes(text);
+            call.BytesOut = textBytes.Length;
+            response.StatusCode = 200;
+            response.ContentType = "text/plain; charset=utf-8";
+            response.ContentLength64 = textBytes.Length;
+            await response.OutputStream.WriteAsync(textBytes).ConfigureAwait(false);
+            response.Close();
+            return;
+        }
+
+        if (responseFormat is not ("json" or "verbose_json"))
+        {
+            throw ModelHostException.Unsupported($"不支持的 response_format：{responseFormat}");
+        }
+
+        var payload = new JsonObject { ["text"] = text };
+        if (responseFormat == "verbose_json")
+        {
+            payload["task"] = "transcribe";
+            payload["language"] = resolvedLanguage;
+            payload["duration"] = Math.Round(wav.DurationSeconds, 3);
+            payload["segments"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["id"] = 0,
+                    ["seek"] = 0,
+                    ["start"] = 0.0,
+                    ["end"] = Math.Round(wav.DurationSeconds, 3),
+                    ["text"] = text,
+                },
+            };
+        }
+
+        var responseBytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
+        call.BytesOut = responseBytes.Length;
+        response.StatusCode = 200;
+        response.ContentType = "application/json; charset=utf-8";
+        response.ContentLength64 = responseBytes.Length;
+        await response.OutputStream.WriteAsync(responseBytes).ConfigureAwait(false);
+        response.Close();
+    }
+
+    private static string? ReadString(JsonObject root, string name)
+    {
+        var node = root[name];
+        return node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
 
     private sealed class CallContext
@@ -409,6 +781,8 @@ public sealed class ModelHostServer : IDisposable
         public int? CompletionTokens { get; set; }
 
         public int? TotalTokens { get; set; }
+
+        public double? AudioSeconds { get; set; }
 
         public string? ErrorCode { get; set; }
     }
@@ -460,9 +834,9 @@ public sealed class ModelHostServer : IDisposable
     private static bool IsGet(HttpListenerRequest request) =>
         string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<byte[]> ReadBodyAsync(HttpListenerRequest request)
+    private static async Task<byte[]> ReadBodyAsync(HttpListenerRequest request, int maxBytes = ModelHostConstants.MaxRequestBytes)
     {
-        if (request.ContentLength64 > ModelHostConstants.MaxRequestBytes)
+        if (request.ContentLength64 > maxBytes)
         {
             throw ModelHostException.PayloadTooLarge("请求体超过上限。");
         }
@@ -473,7 +847,7 @@ public sealed class ModelHostServer : IDisposable
         int read;
         while ((read = await stream.ReadAsync(chunk).ConfigureAwait(false)) > 0)
         {
-            if (buffer.Length + read > ModelHostConstants.MaxRequestBytes)
+            if (buffer.Length + read > maxBytes)
             {
                 throw ModelHostException.PayloadTooLarge("请求体超过上限。");
             }

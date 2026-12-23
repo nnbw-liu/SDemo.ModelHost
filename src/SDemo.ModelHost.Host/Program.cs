@@ -49,9 +49,20 @@ if (options.AddLocalAlias is { Length: > 0 } localAliasId)
         return 2;
     }
 
-    var capabilities = ParseList(options.Capabilities, localAliasId.StartsWith("embed", StringComparison.Ordinal)
-        ? [ModelHostConstants.CapabilityEmbedding]
-        : [ModelHostConstants.CapabilityChat]);
+    var mode = string.IsNullOrWhiteSpace(options.Mode)
+        ? localAliasId.StartsWith("embed", StringComparison.Ordinal) ? ModelHostConstants.LocalModeEmbedding
+        : localAliasId.StartsWith("rerank", StringComparison.Ordinal) ? ModelHostConstants.LocalModeRerank
+        : localAliasId.StartsWith("asr", StringComparison.Ordinal) ? ModelHostConstants.LocalModeAsr
+        : ModelHostConstants.LocalModeChat
+        : options.Mode!.Trim().ToLowerInvariant();
+    var defaultCapability = mode switch
+    {
+        ModelHostConstants.LocalModeEmbedding => ModelHostConstants.CapabilityEmbedding,
+        ModelHostConstants.LocalModeRerank => ModelHostConstants.CapabilityRerank,
+        ModelHostConstants.LocalModeAsr => ModelHostConstants.CapabilityAsr,
+        _ => ModelHostConstants.CapabilityChat,
+    };
+    var capabilities = ParseList(options.Capabilities, [defaultCapability]);
     var apps = ParseList(options.Apps, ModelHostConstants.ProvisionedApps);
     var runtimeDirectory = string.IsNullOrWhiteSpace(options.RuntimeDirectory)
         ? ModelHostPaths.DefaultLlamaRuntimeDirectory(options.LocalDataDirectory)
@@ -67,8 +78,11 @@ if (options.AddLocalAlias is { Length: > 0 } localAliasId)
         capabilities,
         apps,
         options.Description,
-        options.TimeoutSeconds));
-    Console.WriteLine($"已保存本地别名 {localAliasId}（model={options.ModelPath}, device={options.Device ?? "auto"}, apps={string.Join(',', apps)}）。");
+        options.TimeoutSeconds,
+        mode,
+        options.MmprojPath,
+        options.Pooling));
+    Console.WriteLine($"已保存本地别名 {localAliasId}（mode={mode}, model={options.ModelPath}, device={options.Device ?? "auto"}, apps={string.Join(',', apps)}）。");
     return 0;
 }
 
@@ -233,6 +247,12 @@ internal sealed class HostOptions
 
     public string? OpenVinoDevice { get; private set; }
 
+    public string? Mode { get; private set; }
+
+    public string? MmprojPath { get; private set; }
+
+    public string? Pooling { get; private set; }
+
     public int ContextSize { get; private set; }
 
     public int GpuLayers { get; private set; } = 99;
@@ -311,6 +331,15 @@ internal sealed class HostOptions
                 case "--openvino-device":
                     options.OpenVinoDevice = Next();
                     break;
+                case "--mode":
+                    options.Mode = Next();
+                    break;
+                case "--mmproj":
+                    options.MmprojPath = Next();
+                    break;
+                case "--pooling":
+                    options.Pooling = Next();
+                    break;
                 case "--ctx":
                     if (int.TryParse(Next(), out var ctx))
                     {
@@ -375,9 +404,10 @@ internal sealed class HostOptions
               SDemo.ModelHost --issue-token <appId>        签发/轮换某个 app 的 token 并写文件
               SDemo.ModelHost --tokens                     列出白名单 app 的 token 文件与明文
               SDemo.ModelHost --add-local-alias <alias> --model <gguf路径>
+                  [--mode chat|embedding|rerank|asr] [--mmproj <音频投影GGUF>] [--pooling mean|cls|last|rank]
                   [--runtime-dir <llama.cpp运行时目录>] [--device Vulkan0|OPENVINO0|OPENVINO1|OPENVINO2]
                   [--openvino-device CPU|GPU|NPU] [--ctx <n>] [--ngl <n>]
-                  [--capabilities chat,embedding] [--apps sdemo.agent,...] [--description ...] [--timeout 120]
+                  [--capabilities chat,embedding,rerank,asr] [--apps sdemo.agent,...] [--description ...] [--timeout 120]
               SDemo.ModelHost --add-cloud-alias <alias> --base-url <https://.../v1>
                   --upstream-model <真实模型名> [--provider-id <id>] [--api-key <key>]
                   [--capabilities chat] [--apps ...] [--timeout 60]

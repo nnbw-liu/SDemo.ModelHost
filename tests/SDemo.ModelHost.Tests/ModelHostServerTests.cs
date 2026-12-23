@@ -304,6 +304,248 @@ public sealed class ModelHostServerTests : IAsyncLifetime
         Assert.Null(reloaded.GetSecret("provider:x"));
     }
 
+    [Fact]
+    public void Schema_MigratesFromV1_ToLatest()
+    {
+        var legacyDir = Path.Combine(_root, "legacy");
+        Directory.CreateDirectory(legacyDir);
+        var legacyPath = Path.Combine(legacyDir, "modelhost.db");
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={legacyPath}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE alias (
+                    id TEXT PRIMARY KEY, capabilities_json TEXT NOT NULL, backend TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1, description TEXT NULL, local_runtime TEXT NULL,
+                    local_model_path TEXT NULL, local_runtime_directory TEXT NULL, local_device TEXT NULL,
+                    local_openvino_device TEXT NULL, local_context_size INTEGER NULL, local_gpu_layers INTEGER NULL,
+                    provider_id TEXT NULL, upstream_model TEXT NULL, timeout_seconds INTEGER NOT NULL DEFAULT 120,
+                    created_at INTEGER NOT NULL);
+                CREATE TABLE audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL UNIQUE, app_id TEXT NOT NULL,
+                    alias_id TEXT NULL, backend TEXT NULL, upstream_model TEXT NULL, is_cloud INTEGER NOT NULL,
+                    consent INTEGER NOT NULL, status TEXT NOT NULL, error_code TEXT NULL, prompt_tokens INTEGER NULL,
+                    completion_tokens INTEGER NULL, total_tokens INTEGER NULL, cost_cny REAL NULL,
+                    bytes_in INTEGER NOT NULL DEFAULT 0, bytes_out INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL, created_at TEXT NOT NULL);
+                PRAGMA user_version = 1;
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var database = new ModelHostDatabase(legacyDir);
+        database.EnsureSchema();
+        using var migrated = database.Open();
+        var aliasColumns = ReadColumns(migrated, "alias");
+        Assert.Contains("local_mode", aliasColumns);
+        Assert.Contains("local_mmproj_path", aliasColumns);
+        Assert.Contains("local_pooling", aliasColumns);
+        Assert.Contains("audio_seconds", ReadColumns(migrated, "audit"));
+    }
+
+    private static List<string> ReadColumns(Microsoft.Data.Sqlite.SqliteConnection connection, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA table_info({table});";
+        using var reader = command.ExecuteReader();
+        var columns = new List<string>();
+        while (reader.Read())
+        {
+            columns.Add(reader.GetString(1));
+        }
+
+        return columns;
+    }
+
+    [Fact]
+    public async Task Embeddings_ForwardsAndAudits()
+    {
+        _store.UpsertLocalAlias(new LocalAliasInput(
+            "embed.default",
+            Path.Combine(_root, "embed.gguf"),
+            Path.Combine(_root, "runtime"),
+            null,
+            null,
+            0,
+            99,
+            [ModelHostConstants.CapabilityEmbedding],
+            ["sdemo.agent"],
+            "embed test",
+            30,
+            ModelHostConstants.LocalModeEmbedding));
+        _local.Responder = (_, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes(
+            """{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2]}],"model":"embed.default","usage":{"prompt_tokens":2,"total_tokens":2}}"""));
+
+        var response = await PostJsonAsync("/v1/embeddings", _agentToken, """{"model":"embed.default","input":"x"}""");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(0.1, doc.RootElement.GetProperty("data")[0].GetProperty("embedding")[0].GetDouble(), 3);
+        Assert.Equal("embeddings", _local.Calls[0].Endpoint);
+        var audit = _store.ListAudit().Single();
+        Assert.Equal("embed.default", audit.AliasId);
+        Assert.Equal(2, audit.TotalTokens);
+    }
+
+    [Fact]
+    public async Task Rerank_NormalizesOrderAndReturnDocuments()
+    {
+        _store.UpsertLocalAlias(new LocalAliasInput(
+            "rerank.default",
+            Path.Combine(_root, "rerank.gguf"),
+            Path.Combine(_root, "runtime"),
+            null,
+            null,
+            0,
+            99,
+            [ModelHostConstants.CapabilityRerank],
+            ["sdemo.agent"],
+            "rerank test",
+            30,
+            ModelHostConstants.LocalModeRerank));
+        _local.Responder = (_, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes(
+            """{"results":[{"index":0,"relevance_score":0.2},{"index":1,"relevance_score":0.9},{"index":2,"relevance_score":0.5}],"usage":{"prompt_tokens":12,"total_tokens":12}}"""));
+
+        var response = await PostJsonAsync(
+            "/v1/ext/rerank",
+            _agentToken,
+            """{"model":"rerank.default","query":"q","documents":["a","b","c"],"top_n":2,"return_documents":true}""");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var results = doc.RootElement.GetProperty("results").EnumerateArray().ToArray();
+        Assert.Equal(2, results.Length);
+        Assert.Equal(1, results[0].GetProperty("index").GetInt32());
+        Assert.Equal("b", results[0].GetProperty("document").GetProperty("text").GetString());
+        Assert.Equal(0.9, results[0].GetProperty("relevance_score").GetDouble(), 3);
+        Assert.Equal(2, results[1].GetProperty("index").GetInt32());
+        Assert.Equal(12, doc.RootElement.GetProperty("usage").GetProperty("total_tokens").GetInt32());
+        Assert.Equal("rerank", _local.Calls[0].Endpoint);
+        var audit = _store.ListAudit().Single();
+        Assert.Equal("rerank.default", audit.AliasId);
+        Assert.Equal(12, audit.TotalTokens);
+    }
+
+    [Fact]
+    public async Task Asr_TranscribesViaChatAudioPayload_AndReturnsVerboseJson()
+    {
+        _store.UpsertLocalAlias(new LocalAliasInput(
+            "asr.local",
+            Path.Combine(_root, "asr.gguf"),
+            Path.Combine(_root, "runtime"),
+            null,
+            null,
+            0,
+            0,
+            [ModelHostConstants.CapabilityAsr],
+            ["sdemo.agent"],
+            "asr test",
+            60,
+            ModelHostConstants.LocalModeAsr,
+            Path.Combine(_root, "mmproj.gguf")));
+        _local.Responder = (_, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes(
+            """{"choices":[{"index":0,"message":{"role":"assistant","content":"<asr_text>你好","reasoning_content":"language Chinese"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"""));
+
+        var wav = MakeWav(16000, 16000, 1, 16);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/audio/transcriptions")
+        {
+            Content = BuildTranscriptionMultipart("asr.local", wav, "verbose_json", "zh"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal("你好", doc.RootElement.GetProperty("text").GetString());
+        Assert.Equal("zh", doc.RootElement.GetProperty("language").GetString());
+        Assert.Equal(1.0, doc.RootElement.GetProperty("duration").GetDouble(), 2);
+        Assert.Equal(1.0, doc.RootElement.GetProperty("segments")[0].GetProperty("end").GetDouble(), 2);
+
+        Assert.Equal("chat/completions", _local.Calls[0].Endpoint);
+        using var upstream = JsonDocument.Parse(_local.Calls[0].Body);
+        var audioBlock = upstream.RootElement.GetProperty("messages")[0].GetProperty("content")[1];
+        Assert.Equal("input_audio", audioBlock.GetProperty("type").GetString());
+        Assert.Equal("wav", audioBlock.GetProperty("input_audio").GetProperty("format").GetString());
+        Assert.Equal(Convert.ToBase64String(wav), audioBlock.GetProperty("input_audio").GetProperty("data").GetString());
+
+        var audit = _store.ListAudit().Single();
+        Assert.Equal("asr.local", audit.AliasId);
+        Assert.Equal(15, audit.TotalTokens);
+        Assert.Equal(1.0, audit.AudioSeconds!.Value, 2);
+        Assert.DoesNotContain(Convert.ToBase64String(wav), JsonSerializer.Serialize(audit));
+    }
+
+    [Fact]
+    public async Task Asr_InvalidWav_ReturnsBadRequest()
+    {
+        _store.UpsertLocalAlias(new LocalAliasInput(
+            "asr.local",
+            Path.Combine(_root, "asr.gguf"),
+            Path.Combine(_root, "runtime"),
+            null,
+            null,
+            0,
+            0,
+            [ModelHostConstants.CapabilityAsr],
+            ["sdemo.agent"],
+            "asr test",
+            60,
+            ModelHostConstants.LocalModeAsr,
+            Path.Combine(_root, "mmproj.gguf")));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/audio/transcriptions")
+        {
+            Content = BuildTranscriptionMultipart("asr.local", Encoding.UTF8.GetBytes("not a wav"), "json", null),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.BadRequest, await ErrorCode(response));
+    }
+
+    private static byte[] MakeWav(int sampleCount, int sampleRate, short channels, short bitsPerSample)
+    {
+        var dataSize = sampleCount * channels * (bitsPerSample / 8);
+        var buffer = new byte[44 + dataSize];
+        Encoding.ASCII.GetBytes("RIFF").CopyTo(buffer, 0);
+        BitConverter.GetBytes(36 + dataSize).CopyTo(buffer, 4);
+        Encoding.ASCII.GetBytes("WAVE").CopyTo(buffer, 8);
+        Encoding.ASCII.GetBytes("fmt ").CopyTo(buffer, 12);
+        BitConverter.GetBytes(16).CopyTo(buffer, 16);
+        BitConverter.GetBytes((short)1).CopyTo(buffer, 20);
+        BitConverter.GetBytes(channels).CopyTo(buffer, 22);
+        BitConverter.GetBytes(sampleRate).CopyTo(buffer, 24);
+        BitConverter.GetBytes(sampleRate * channels * (bitsPerSample / 8)).CopyTo(buffer, 28);
+        BitConverter.GetBytes((short)(channels * (bitsPerSample / 8))).CopyTo(buffer, 32);
+        BitConverter.GetBytes(bitsPerSample).CopyTo(buffer, 34);
+        Encoding.ASCII.GetBytes("data").CopyTo(buffer, 36);
+        BitConverter.GetBytes(dataSize).CopyTo(buffer, 40);
+        return buffer;
+    }
+
+    private static ByteArrayContent BuildTranscriptionMultipart(
+        string model,
+        byte[] wav,
+        string responseFormat,
+        string? language)
+    {
+        const string boundary = "----sdemoModelHostBoundary";
+        using var stream = new MemoryStream();
+        void Write(string text) => stream.Write(Encoding.UTF8.GetBytes(text));
+        Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n");
+        Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\n{responseFormat}\r\n");
+        if (!string.IsNullOrWhiteSpace(language))
+        {
+            Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{language}\r\n");
+        }
+
+        Write($"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
+        stream.Write(wav);
+        Write($"\r\n--{boundary}--\r\n");
+        var content = new ByteArrayContent(stream.ToArray());
+        content.Headers.ContentType = new MediaTypeHeaderValue("multipart/form-data");
+        content.Headers.ContentType.Parameters.Add(new NameValueHeaderValue("boundary", boundary));
+        return content;
+    }
+
     private async Task<HttpResponseMessage> PostJsonAsync(string path, string token, string json)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path)

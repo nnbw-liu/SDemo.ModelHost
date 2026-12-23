@@ -50,6 +50,8 @@ public sealed class ModelHostException : Exception
 
     public static ModelHostException NotImplemented(string message) => new(ModelHostErrorCodes.NotImplemented, message);
 
+    public static ModelHostException Busy(string message) => new(ModelHostErrorCodes.Busy, message);
+
     public static ModelHostException BackendError(string message, Exception? inner = null) =>
         new(ModelHostErrorCodes.BackendError, message, inner: inner);
 

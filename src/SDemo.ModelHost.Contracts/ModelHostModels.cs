@@ -16,6 +16,9 @@ public sealed record AliasRecord(
     string? LocalOpenVinoDevice,
     int? LocalContextSize,
     int? LocalGpuLayers,
+    string? LocalMode,
+    string? LocalMmprojPath,
+    string? LocalPooling,
     string? ProviderId,
     string? UpstreamModel,
     int TimeoutSeconds,
@@ -42,7 +45,10 @@ public sealed record LocalAliasInput(
     string[] Capabilities,
     string[] AllowedApps,
     string? Description,
-    int TimeoutSeconds);
+    int TimeoutSeconds,
+    string? Mode = null,
+    string? MmprojPath = null,
+    string? Pooling = null);
 
 public sealed record CloudAliasInput(
     string Id,
@@ -75,6 +81,7 @@ public sealed record AuditRecord(
     int? PromptTokens,
     int? CompletionTokens,
     int? TotalTokens,
+    double? AudioSeconds,
     double? CostCny,
     long BytesIn,
     long BytesOut,

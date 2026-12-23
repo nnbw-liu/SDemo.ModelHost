@@ -2,7 +2,7 @@
 
 > 跨产品方案见 [../../docs/model-host-design.md](../../docs/model-host-design.md)，线协议见 [../../docs/contracts/model-host-protocol.md](../../docs/contracts/model-host-protocol.md)。
 
-## M0 · 契约 + 骨架（进行中）
+## M0 · 契约 + 骨架（✅ 完成）
 
 | 编号 | 项 | 状态 |
 | --- | --- | --- |
@@ -17,13 +17,24 @@
 | MH-08 | 云端显式确认头 `X-SDemo-Cloud-Consent: confirmed`；缺头 403；失败不静默回退 | ✅ |
 | MH-09 | 统一错误信封 + `X-SDemo-Request-Id` + 错误码映射 | ✅ |
 | MH-10 | 本地运行时管理脚本 `tools/setup-llama-runtime.ps1`（合并 OpenVINO + Vulkan） | ✅ |
-| MH-11 | 管理 UI / 权重下载 sha256 校验 / 模型仓 | ⬜ M1+ |
-| MH-12 | `/v1/audio/transcriptions`（whisper.cpp / Qwen3 接入） | ⬜ M1 |
-| MH-13 | `/v1/ext/rerank`、`/v1/ext/jobs`、TTS、非 OpenAI 云形状适配 | ⬜ M2 |
-| MH-14 | 应用侧客户端 `SDemo.ModelHost.Client` 与 Planner/KB/Meeting/Agent 接入 | ⬜ M1 |
+
+## M1 · 本地能力补齐（ModelHost 侧 ✅，应用接入进行中）
+
+| 编号 | 项 | 状态 |
+| --- | --- | --- |
+| MH-12 | `/v1/audio/transcriptions`（Qwen3-ASR via llama.cpp + `--mmproj`，multipart，`verbose_json` 带 segments） | ✅ |
+| MH-13 | `/v1/ext/rerank`（Cohere/vLLM 形状；本地 `--reranking` / 云端转发；分数降序、`top_n`、`return_documents`） | ✅ |
+| MH-15 | 本地别名模式：`chat / embedding / rerank / asr`；`--pooling` 可选；schema v3 迁移（v1/v2 就地补列） | ✅ |
+| MH-16 | 本地请求调度：按别名并发上限、优先级（chat > embedding/rerank > asr）、单应用/全局排队上限、429 `MODELHOST_BUSY`、取消排队项 | ✅ |
+| MH-17 | 审计补充 `audio_seconds`；ASR/rerank/embedding 均记 token/音频秒数与字节数，不记正文/音频 | ✅ |
+| MH-14 | 应用侧客户端 `SDemo.ModelHost.Client` 与 Planner/KB/Meeting/Agent 接入 | ⬜ 进行中 |
+| MH-18 | 本地 ASR 支持 whisper.cpp 后端（当前仅 Qwen3-ASR via llama.cpp） | ⬜ |
+| MH-19 | 云端 ASR 转发 / 非 OpenAI 形状适配（`deepseek-asr`、`volc-asr`） | ⬜ M2 |
+| MH-20 | `/v1/ext/jobs` 异步长任务、TTS、管理 UI / 权重下载 sha256 校验 / 模型仓 | ⬜ M2/M3 |
 
 ## 当前约束
 
 - 本机无 GitHub 远端 `SDemo.ModelHost` 仓；当前为本地独立 git 仓。远端创建后由主仓登记 submodule 并 bump 指针。
 - 本地 llama.cpp 混合运行时由官方 `llama-b13435-bin-win-openvino-2026.5.1-x64` + Vulkan `ggml-vulkan.dll` 组成；同一 build 的 Vulkan 官方包下载受限时脚本兼容单独的 Vulkan 后端 DLL。
 - OpenVINO 后端实际设备由 `GGML_OPENVINO_DEVICE` 环境变量决定（`--device OPENVINO*` 需匹配），已做进别名配置 `--openvino-device`。
+- 同步 ASR 当前只接受 WAV（`RIFF/WAVE`）；长音频请等 M2 的 `/v1/ext/jobs` 或由调用方切片。

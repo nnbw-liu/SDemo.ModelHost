@@ -54,6 +54,27 @@ public sealed class ModelHostDatabase
             command.ExecuteNonQuery();
         }
 
+        // v1 -> v2：已有库补齐 local_mode / local_mmproj_path / audio_seconds。
+        var currentVersion = 0;
+        using (var readVersion = connection.CreateCommand())
+        {
+            readVersion.Transaction = transaction;
+            readVersion.CommandText = "PRAGMA user_version;";
+            currentVersion = Convert.ToInt32(readVersion.ExecuteScalar());
+        }
+
+        if (currentVersion < 2)
+        {
+            AddColumnIfMissing(connection, transaction, "alias", "local_mode", "TEXT NOT NULL DEFAULT 'chat'");
+            AddColumnIfMissing(connection, transaction, "alias", "local_mmproj_path", "TEXT NULL");
+            AddColumnIfMissing(connection, transaction, "audit", "audio_seconds", "REAL NULL");
+        }
+
+        if (currentVersion < 3)
+        {
+            AddColumnIfMissing(connection, transaction, "alias", "local_pooling", "TEXT NULL");
+        }
+
         using (var version = connection.CreateCommand())
         {
             version.Transaction = transaction;
@@ -63,11 +84,38 @@ public sealed class ModelHostDatabase
 
         transaction.Commit();
     }
+
+    private static void AddColumnIfMissing(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string table,
+        string column,
+        string definition)
+    {
+        using (var info = connection.CreateCommand())
+        {
+            info.Transaction = transaction;
+            info.CommandText = $"PRAGMA table_info({table});";
+            using var reader = info.ExecuteReader();
+            while (reader.Read())
+            {
+                if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+        }
+
+        using var alter = connection.CreateCommand();
+        alter.Transaction = transaction;
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        alter.ExecuteNonQuery();
+    }
 }
 
 public static class ModelHostSchema
 {
-    public const int Version = 1;
+    public const int Version = 3;
 
     /// <summary>只存元数据，禁止出现 prompt / 正文 / 音频 / 密钥明文字段。</summary>
     public const string Sql = """
@@ -102,6 +150,9 @@ public static class ModelHostSchema
             local_openvino_device    TEXT NULL,
             local_context_size       INTEGER NULL,
             local_gpu_layers         INTEGER NULL,
+            local_mode               TEXT NOT NULL DEFAULT 'chat',
+            local_mmproj_path        TEXT NULL,
+            local_pooling            TEXT NULL,
             provider_id              TEXT NULL,
             upstream_model           TEXT NULL,
             timeout_seconds          INTEGER NOT NULL DEFAULT 120,
@@ -129,6 +180,7 @@ public static class ModelHostSchema
             prompt_tokens      INTEGER NULL,
             completion_tokens  INTEGER NULL,
             total_tokens       INTEGER NULL,
+            audio_seconds      REAL NULL,
             cost_cny           REAL NULL,
             bytes_in           INTEGER NOT NULL DEFAULT 0,
             bytes_out          INTEGER NOT NULL DEFAULT 0,

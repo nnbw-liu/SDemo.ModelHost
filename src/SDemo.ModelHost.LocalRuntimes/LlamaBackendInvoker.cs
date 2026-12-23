@@ -178,7 +178,21 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
             throw ModelHostException.BackendUnavailable("本地模型权重文件不存在。");
         }
 
+        var mode = string.IsNullOrWhiteSpace(alias.LocalMode)
+            ? ModelHostConstants.LocalModeChat
+            : alias.LocalMode!;
+        if (mode == ModelHostConstants.LocalModeAsr)
+        {
+            if (string.IsNullOrWhiteSpace(alias.LocalMmprojPath) || !File.Exists(alias.LocalMmprojPath))
+            {
+                throw ModelHostException.BackendUnavailable("ASR 本地别名缺少可用的 mmproj 音频投影文件。");
+            }
+        }
+
         var port = FindFreePort();
+        var contextSize = alias.LocalContextSize is > 0
+            ? alias.LocalContextSize.Value
+            : mode == ModelHostConstants.LocalModeAsr ? 8192 : 0;
         var args = new List<string>
         {
             "--host", "127.0.0.1",
@@ -193,10 +207,10 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
             args.Add(alias.LocalDevice!);
         }
 
-        if (alias.LocalContextSize is > 0)
+        if (contextSize > 0)
         {
             args.Add("--ctx-size");
-            args.Add(alias.LocalContextSize.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            args.Add(contextSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         if (alias.LocalGpuLayers is >= 0)
@@ -205,10 +219,25 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
             args.Add(alias.LocalGpuLayers.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        if (alias.Capabilities.Contains(ModelHostConstants.CapabilityEmbedding, StringComparer.Ordinal)
-            && !alias.Capabilities.Contains(ModelHostConstants.CapabilityChat, StringComparer.Ordinal))
+        if (!string.IsNullOrWhiteSpace(alias.LocalPooling))
         {
-            args.Add("--embedding");
+            args.Add("--pooling");
+            args.Add(alias.LocalPooling!);
+        }
+
+        switch (mode)
+        {
+            case ModelHostConstants.LocalModeEmbedding:
+                args.Add("--embedding");
+                break;
+            case ModelHostConstants.LocalModeRerank:
+                args.Add("--reranking");
+                break;
+            case ModelHostConstants.LocalModeAsr:
+                args.Add("--mmproj");
+                args.Add(alias.LocalMmprojPath!);
+                args.Add("--jinja");
+                break;
         }
 
         var startInfo = new ProcessStartInfo
@@ -253,7 +282,7 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
 
         var session = new Session(alias.Id, port, process, lines, Fingerprint(alias));
         _options.Log?.Invoke(
-            $"启动 llama.cpp：alias={alias.Id} port={port} device={alias.LocalDevice ?? "(auto)"} "
+            $"启动 llama.cpp：alias={alias.Id} port={port} mode={mode} device={alias.LocalDevice ?? "(auto)"} "
             + $"openvino={alias.LocalOpenVinoDevice ?? "(env)"}");
 
         var deadline = DateTimeOffset.UtcNow + _options.StartupTimeout;
@@ -310,6 +339,9 @@ public sealed class LlamaBackendInvoker : IBackendInvoker, IAsyncDisposable
         alias.LocalOpenVinoDevice,
         alias.LocalContextSize,
         alias.LocalGpuLayers,
+        alias.LocalMode,
+        alias.LocalMmprojPath,
+        alias.LocalPooling,
         string.Join(',', alias.Capabilities));
 
     private static void AppendLine(ConcurrentQueue<string> lines, string? line)

@@ -158,6 +158,12 @@ public sealed class ModelHostStore
             throw ModelHostException.BadRequest("本地别名需要模型路径。");
         }
 
+        var mode = ResolveLocalMode(input);
+        if (mode == ModelHostConstants.LocalModeAsr && string.IsNullOrWhiteSpace(input.MmprojPath))
+        {
+            throw ModelHostException.BadRequest("ASR 本地别名需要 --mmproj 指向音频投影 GGUF。");
+        }
+
         using var connection = _database.Open();
         using var transaction = connection.BeginTransaction();
         UpsertAliasRow(connection, transaction, new AliasRecord(
@@ -173,11 +179,47 @@ public sealed class ModelHostStore
             string.IsNullOrWhiteSpace(input.OpenVinoDevice) ? null : input.OpenVinoDevice.Trim().ToUpperInvariant(),
             Math.Clamp(input.ContextSize, 0, 1_048_576),
             Math.Clamp(input.GpuLayers, 0, 999),
+            mode,
+            string.IsNullOrWhiteSpace(input.MmprojPath) ? null : Path.GetFullPath(input.MmprojPath),
+            string.IsNullOrWhiteSpace(input.Pooling) ? null : input.Pooling.Trim().ToLowerInvariant(),
             null,
             null,
             Math.Clamp(input.TimeoutSeconds, 1, 3600),
             DateTimeOffset.UtcNow.ToUnixTimeSeconds()), input.AllowedApps);
         transaction.Commit();
+    }
+
+    private static string ResolveLocalMode(LocalAliasInput input)
+    {
+        var mode = input.Mode;
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            if (input.Capabilities.Contains(ModelHostConstants.CapabilityRerank, StringComparer.Ordinal))
+            {
+                mode = ModelHostConstants.LocalModeRerank;
+            }
+            else if (input.Capabilities.Contains(ModelHostConstants.CapabilityAsr, StringComparer.Ordinal))
+            {
+                mode = ModelHostConstants.LocalModeAsr;
+            }
+            else if (input.Capabilities.Contains(ModelHostConstants.CapabilityEmbedding, StringComparer.Ordinal)
+                     && !input.Capabilities.Contains(ModelHostConstants.CapabilityChat, StringComparer.Ordinal))
+            {
+                mode = ModelHostConstants.LocalModeEmbedding;
+            }
+            else
+            {
+                mode = ModelHostConstants.LocalModeChat;
+            }
+        }
+
+        mode = mode.Trim().ToLowerInvariant();
+        if (!ModelHostConstants.LocalModes.Contains(mode, StringComparer.Ordinal))
+        {
+            throw ModelHostException.BadRequest($"未知本地运行模式：{input.Mode}");
+        }
+
+        return mode;
     }
 
     public void UpsertCloudAlias(CloudAliasInput input)
@@ -196,6 +238,9 @@ public sealed class ModelHostStore
             ModelHostConstants.BackendCloud,
             true,
             input.Description,
+            null,
+            null,
+            null,
             null,
             null,
             null,
@@ -223,9 +268,10 @@ public sealed class ModelHostStore
                 INSERT INTO alias(
                     id, capabilities_json, backend, enabled, description, local_runtime, local_model_path,
                     local_runtime_directory, local_device, local_openvino_device, local_context_size,
-                    local_gpu_layers, provider_id, upstream_model, timeout_seconds, created_at)
+                    local_gpu_layers, local_mode, local_mmproj_path, local_pooling, provider_id, upstream_model,
+                    timeout_seconds, created_at)
                 VALUES ($id, $caps, $backend, $enabled, $desc, $runtime, $model, $runtimeDir, $device, $ovDevice,
-                    $ctx, $ngl, $provider, $upstream, $timeout, $created)
+                    $ctx, $ngl, $mode, $mmproj, $pooling, $provider, $upstream, $timeout, $created)
                 ON CONFLICT(id) DO UPDATE SET
                     capabilities_json = excluded.capabilities_json,
                     backend = excluded.backend,
@@ -238,6 +284,9 @@ public sealed class ModelHostStore
                     local_openvino_device = excluded.local_openvino_device,
                     local_context_size = excluded.local_context_size,
                     local_gpu_layers = excluded.local_gpu_layers,
+                    local_mode = excluded.local_mode,
+                    local_mmproj_path = excluded.local_mmproj_path,
+                    local_pooling = excluded.local_pooling,
                     provider_id = excluded.provider_id,
                     upstream_model = excluded.upstream_model,
                     timeout_seconds = excluded.timeout_seconds;
@@ -254,6 +303,9 @@ public sealed class ModelHostStore
             command.Parameters.AddWithValue("$ovDevice", (object?)alias.LocalOpenVinoDevice ?? DBNull.Value);
             command.Parameters.AddWithValue("$ctx", (object?)alias.LocalContextSize ?? DBNull.Value);
             command.Parameters.AddWithValue("$ngl", (object?)alias.LocalGpuLayers ?? DBNull.Value);
+            command.Parameters.AddWithValue("$mode", alias.LocalMode ?? ModelHostConstants.LocalModeChat);
+            command.Parameters.AddWithValue("$mmproj", (object?)alias.LocalMmprojPath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$pooling", (object?)alias.LocalPooling ?? DBNull.Value);
             command.Parameters.AddWithValue("$provider", (object?)alias.ProviderId ?? DBNull.Value);
             command.Parameters.AddWithValue("$upstream", (object?)alias.UpstreamModel ?? DBNull.Value);
             command.Parameters.AddWithValue("$timeout", alias.TimeoutSeconds);
@@ -332,8 +384,8 @@ public sealed class ModelHostStore
         command.CommandText = $"""
             SELECT a.id, a.capabilities_json, a.backend, a.enabled, a.description, a.local_runtime,
                    a.local_model_path, a.local_runtime_directory, a.local_device, a.local_openvino_device,
-                   a.local_context_size, a.local_gpu_layers, a.provider_id, a.upstream_model,
-                   a.timeout_seconds, a.created_at
+                   a.local_context_size, a.local_gpu_layers, a.local_mode, a.local_mmproj_path, a.local_pooling,
+                   a.provider_id, a.upstream_model, a.timeout_seconds, a.created_at
             FROM alias a {where} ORDER BY a.id;
             """;
         foreach (var (name, value) in args)
@@ -359,10 +411,13 @@ public sealed class ModelHostStore
                 reader.IsDBNull(9) ? null : reader.GetString(9),
                 reader.IsDBNull(10) ? null : reader.GetInt32(10),
                 reader.IsDBNull(11) ? null : reader.GetInt32(11),
-                reader.IsDBNull(12) ? null : reader.GetString(12),
+                reader.IsDBNull(12) ? ModelHostConstants.LocalModeChat : reader.GetString(12),
                 reader.IsDBNull(13) ? null : reader.GetString(13),
-                reader.GetInt32(14),
-                reader.GetInt64(15)));
+                reader.IsDBNull(14) ? null : reader.GetString(14),
+                reader.IsDBNull(15) ? null : reader.GetString(15),
+                reader.IsDBNull(16) ? null : reader.GetString(16),
+                reader.GetInt32(17),
+                reader.GetInt64(18)));
         }
 
         return result;
@@ -377,9 +432,9 @@ public sealed class ModelHostStore
         command.CommandText = """
             INSERT INTO audit(
                 request_id, app_id, alias_id, backend, upstream_model, is_cloud, consent, status, error_code,
-                prompt_tokens, completion_tokens, total_tokens, cost_cny, bytes_in, bytes_out, duration_ms, created_at)
+                prompt_tokens, completion_tokens, total_tokens, audio_seconds, cost_cny, bytes_in, bytes_out, duration_ms, created_at)
             VALUES ($req, $app, $alias, $backend, $upstream, $cloud, $consent, $status, $error,
-                $pt, $ct, $tt, $cost, $bin, $bout, $dur, $created)
+                $pt, $ct, $tt, $audio, $cost, $bin, $bout, $dur, $created)
             ON CONFLICT(request_id) DO NOTHING;
             """;
         command.Parameters.AddWithValue("$req", record.RequestId);
@@ -394,6 +449,7 @@ public sealed class ModelHostStore
         command.Parameters.AddWithValue("$pt", (object?)record.PromptTokens ?? DBNull.Value);
         command.Parameters.AddWithValue("$ct", (object?)record.CompletionTokens ?? DBNull.Value);
         command.Parameters.AddWithValue("$tt", (object?)record.TotalTokens ?? DBNull.Value);
+        command.Parameters.AddWithValue("$audio", (object?)record.AudioSeconds ?? DBNull.Value);
         command.Parameters.AddWithValue("$cost", (object?)record.CostCny ?? DBNull.Value);
         command.Parameters.AddWithValue("$bin", record.BytesIn);
         command.Parameters.AddWithValue("$bout", record.BytesOut);
@@ -408,7 +464,8 @@ public sealed class ModelHostStore
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT request_id, app_id, alias_id, backend, upstream_model, is_cloud, consent, status, error_code,
-                   prompt_tokens, completion_tokens, total_tokens, cost_cny, bytes_in, bytes_out, duration_ms, created_at
+                   prompt_tokens, completion_tokens, total_tokens, audio_seconds, cost_cny, bytes_in, bytes_out,
+                   duration_ms, created_at
             FROM audit ORDER BY id DESC LIMIT $limit;
             """;
         command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 10_000));
@@ -430,10 +487,11 @@ public sealed class ModelHostStore
                 reader.IsDBNull(10) ? null : reader.GetInt32(10),
                 reader.IsDBNull(11) ? null : reader.GetInt32(11),
                 reader.IsDBNull(12) ? null : reader.GetDouble(12),
-                reader.GetInt64(13),
+                reader.IsDBNull(13) ? null : reader.GetDouble(13),
                 reader.GetInt64(14),
                 reader.GetInt64(15),
-                reader.GetString(16)));
+                reader.GetInt64(16),
+                reader.GetString(17)));
         }
 
         return result;
