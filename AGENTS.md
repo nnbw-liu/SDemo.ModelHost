@@ -31,7 +31,8 @@
 | `src/SDemo.ModelHost.Core` | 鉴权、别名解析、ACL、模型发现、DPAPI 密钥、token 文件签发 | Contracts + Storage |
 | `src/SDemo.ModelHost.LocalRuntimes` | llama.cpp 子进程管理与转发 | Contracts |
 | `src/SDemo.ModelHost.CloudProviders` | OpenAI 兼容云端转发 | Contracts + Core |
-| `src/SDemo.ModelHost.Host` | 回环 HTTP、运行期文件、CLI、组合根 | 全部 |
+| `src/SDemo.ModelHost.Host` | 回环 HTTP、运行期文件、CLI、组合根、`ModelHostRuntimeLauncher` | 全部 |
+| `src/SDemo.ModelHost.Manager` | 原生 WPF 管理台（进程内拉起服务，概览/别名/模型仓/任务/审计/用量） | 全部 |
 | `tests/SDemo.ModelHost.Tests` | 网关/token/ACL/审计/密钥测试 | 全部 |
 
 依赖方向单向：`Contracts ← Storage ← Core ← CloudProviders / Host`；`LocalRuntimes` 只依赖 `Contracts`。

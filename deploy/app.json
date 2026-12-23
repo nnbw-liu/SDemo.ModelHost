@@ -3,7 +3,7 @@
   "id": "sdemo.modelhost",
   "name": "模型网关",
   "version": "0.1.0",
-  "executable": "payload\\SDemo.ModelHost.exe",
+  "executable": "payload\\SDemo.ModelHost.Manager.exe",
   "arguments": [],
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "singleInstanceMutex": "SDemo.ModelHost",

@@ -41,6 +41,14 @@
 - 模型仓：`%LOCALAPPDATA%\SDemo\ModelHost\models\models.json`；`--import-model <id> --file <path> [--sha256 <hex>] [--url <url>] [--mmproj-file <path>] [--mmproj-sha256 <hex>]` 复制到模型目录并校验/写清单；`--download-model <id>` 按清单 url 下载到临时文件、校验 sha256 后落地；`--verify-models` 同时校验清单与本地别名文件。
 - 单测：**28/28 通过**（新增管理页/管理 API 独立 token 鉴权；模型仓导入/校验/篡改检测）。
 
+## 原生 WPF 管理台（2026-12-23 追加）
+
+- 新增 `src/SDemo.ModelHost.Manager`（`net10.0-windows10.0.19041.0` / `UseWPF`），输出 `SDemo.ModelHost.Manager.exe`。
+- 进程内通过 `ModelHostRuntimeLauncher` 拉起完整服务（SQLite/token/运行时/回环 HTTP/运行期文件），无需先开 CLI；关闭窗口停服务、删运行期文件、回收 llama.cpp 子进程。
+- 界面：左侧导航「概览 / 别名与 ACL / 模型仓 / 异步任务 / 最近审计 / 用量汇总」；数据来自 Store/模型仓实时读取；支持刷新、复制管理员 token、打开浏览器管理台、模型仓一键 sha256 校验。
+- `deploy/app.json` 入口改为 `payload\SDemo.ModelHost.Manager.exe`（CLI 可执行 `SDemo.ModelHost.exe` 仍保留）。
+- 构建 0 warning / 0 error；冒烟启动进程存活验证通过（本机窗口正常拉起）。
+
 ## Volc ASR 与本地 TTS（2026-12-23 追加）
 
 - `volc-asr`（Provider `kind=volc-asr`）：

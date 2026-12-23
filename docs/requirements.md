@@ -34,7 +34,7 @@
 | MH-19b | `volc-asr` WebSocket v3 形状适配（系统二进制帧 + gzip + 分片 + utterances） | ✅ |
 | MH-20 | `/v1/ext/jobs` 异步长任务（audio.transcription / chat.completions；取消、幂等键、24h 保留、进度、appId 隔离） | ✅ |
 | MH-21 | TTS `/v1/audio/speech`：云端 OpenAI 兼容转发 + 本地 `mode=tts`（`llama-tts.exe` 生成 WAV，`--tts-lang`/`--tts-voice`） | ✅ |
-| MH-22 | 管理面：CLI 审计/用量/任务/模型校验 + 本地管理 Web UI（`/admin` + `/v1/admin/*`，独立管理员 token） | ✅ |
+| MH-22 | 管理面：CLI 审计/用量/任务/模型校验 + 管理 Web UI（`/admin` + `/v1/admin/*`）+ 原生 WPF 管理台 `SDemo.ModelHost.Manager`（进程内拉起服务） | ✅ |
 | MH-23 | 本地模型仓：`models/models.json` sha256 清单、`--import-model` 校验导入、`--download-model` 下载校验 | ✅ |
 
 ## 当前约束

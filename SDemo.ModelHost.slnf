@@ -8,7 +8,9 @@
       "src\\SDemo.ModelHost.LocalRuntimes\\SDemo.ModelHost.LocalRuntimes.csproj",
       "src\\SDemo.ModelHost.CloudProviders\\SDemo.ModelHost.CloudProviders.csproj",
       "src\\SDemo.ModelHost.Host\\SDemo.ModelHost.Host.csproj",
+      "src\\SDemo.ModelHost.Manager\\SDemo.ModelHost.Manager.csproj",
       "tests\\SDemo.ModelHost.Tests\\SDemo.ModelHost.Tests.csproj"
     ]
   }
 }
+

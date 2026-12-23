@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>SDemo.ModelHost.Manager</RootNamespace>
+    <AssemblyName>SDemo.ModelHost.Manager</AssemblyName>
+    <Product>SDemo ModelHost</Product>
+    <AssemblyTitle>SDemo ModelHost Manager</AssemblyTitle>
+    <Description>sdemo.modelhost · 可视化模型网关管理台</Description>
+    <Version>0.1.0</Version>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SDemo.ModelHost.Contracts\SDemo.ModelHost.Contracts.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.Storage\SDemo.ModelHost.Storage.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.Core\SDemo.ModelHost.Core.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.LocalRuntimes\SDemo.ModelHost.LocalRuntimes.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.CloudProviders\SDemo.ModelHost.CloudProviders.csproj" />
+    <ProjectReference Include="..\SDemo.ModelHost.Host\SDemo.ModelHost.Host.csproj" />
+  </ItemGroup>
+
+</Project>
