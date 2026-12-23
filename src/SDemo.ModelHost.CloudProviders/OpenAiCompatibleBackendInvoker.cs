@@ -9,7 +9,7 @@ namespace SDemo.ModelHost.CloudProviders;
 /// 云端 OpenAI 兼容 Provider 转发。请求体由 Host 统一解析并把 model 换成 upstreamModel，
 /// 这里只负责出站、Bearer Key、超时与错误脱敏；任何日志不记录 Key、请求体或上游错误正文。
 /// </summary>
-public sealed class OpenAiCompatibleBackendInvoker : IBackendInvoker, IDisposable
+public sealed class OpenAiCompatibleBackendInvoker : IBackendInvoker, IMultipartBackendInvoker, IDisposable
 {
     private readonly ModelHostStore _store;
     private readonly ISecretStore _secrets;
@@ -119,6 +119,79 @@ public sealed class OpenAiCompatibleBackendInvoker : IBackendInvoker, IDisposabl
             var bytes = await response.Content.ReadAsByteArrayAsync(timeout).ConfigureAwait(false);
             response.Dispose();
             return BackendResponse.FromBytes(bytes, contentType);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            response.Dispose();
+            throw ModelHostException.Timeout("云端模型调用超时。", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            response.Dispose();
+            throw ModelHostException.BackendError("云端模型响应读取失败。", ex);
+        }
+    }
+
+    public async Task<BackendResponse> InvokeMultipartAsync(
+        AliasRecord alias,
+        string endpoint,
+        byte[] multipartBody,
+        string contentType,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(alias.ProviderId))
+        {
+            throw ModelHostException.BackendUnavailable("云端别名未配置 Provider。");
+        }
+
+        var provider = _store.GetProvider(alias.ProviderId!);
+        if (provider is null || !provider.Enabled)
+        {
+            throw ModelHostException.BackendUnavailable("云端 Provider 未配置或已停用。");
+        }
+
+        var url = $"{provider.BaseUrl.TrimEnd('/')}/{endpoint.TrimStart('/')}";
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        var content = new ByteArrayContent(multipartBody);
+        content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+        request.Content = content;
+        var apiKey = string.IsNullOrWhiteSpace(provider.ApiKeySecretName) ? null : _secrets.GetSecret(provider.ApiKeySecretName!);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(alias.TimeoutSeconds > 0 ? alias.TimeoutSeconds : provider.TimeoutSeconds, 1, 3600)));
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw ModelHostException.Timeout("云端模型调用超时。", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            _log?.Invoke($"云端 Provider 不可达：provider={provider.Id}");
+            throw ModelHostException.BackendUnavailable("云端模型服务不可达。", ex);
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var status = (int)response.StatusCode;
+            response.Dispose();
+            _log?.Invoke($"云端 Provider 返回非成功状态：provider={provider.Id} status={status}");
+            throw ModelHostException.BackendError($"云端模型服务返回错误（HTTP {status}）。");
+        }
+
+        try
+        {
+            var bytes = await response.Content.ReadAsByteArrayAsync(timeoutCts.Token).ConfigureAwait(false);
+            var responseContentType = response.Content.Headers.ContentType?.ToString() ?? "application/json; charset=utf-8";
+            response.Dispose();
+            return BackendResponse.FromBytes(bytes, responseContentType);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {

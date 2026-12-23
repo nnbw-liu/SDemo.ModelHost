@@ -66,7 +66,17 @@ public sealed record ProviderInput(
     string? ApiKeySecretName,
     string[] Capabilities,
     bool Enabled,
-    int TimeoutSeconds);
+    int TimeoutSeconds,
+    string? Kind = null);
+
+public static class ModelHostProviderKinds
+{
+    public const string OpenAiCompatible = "openai-compatible";
+    public const string DeepSeekAsr = "deepseek-asr";
+    public const string VolcAsr = "volc-asr";
+
+    public static readonly string[] All = [OpenAiCompatible, DeepSeekAsr, VolcAsr];
+}
 
 public sealed record AuditRecord(
     string RequestId,

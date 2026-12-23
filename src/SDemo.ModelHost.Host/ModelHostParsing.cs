@@ -118,6 +118,37 @@ internal static class MultipartFormParser
     }
 }
 
+internal static class MultipartFormWriter
+{
+    public static byte[] Build(
+        string boundary,
+        params (string Name, string? FileName, string? ContentType, byte[] Data)[] parts)
+    {
+        using var stream = new MemoryStream();
+        foreach (var part in parts)
+        {
+            var disposition = part.FileName is null
+                ? $"form-data; name=\"{part.Name}\""
+                : $"form-data; name=\"{part.Name}\"; filename=\"{part.FileName}\"";
+            var header = $"--{boundary}\r\nContent-Disposition: {disposition}\r\n";
+            if (!string.IsNullOrWhiteSpace(part.ContentType))
+            {
+                header += $"Content-Type: {part.ContentType}\r\n";
+            }
+
+            header += "\r\n";
+            var headerBytes = Encoding.UTF8.GetBytes(header);
+            stream.Write(headerBytes);
+            stream.Write(part.Data);
+            stream.Write("\r\n"u8);
+        }
+
+        var tail = Encoding.UTF8.GetBytes($"--{boundary}--\r\n");
+        stream.Write(tail);
+        return stream.ToArray();
+    }
+}
+
 internal sealed record WavInfo(int SampleRate, int Channels, int BitsPerSample, double DurationSeconds);
 
 internal static class WavFormat

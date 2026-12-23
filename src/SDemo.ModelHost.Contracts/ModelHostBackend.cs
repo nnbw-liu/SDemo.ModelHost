@@ -14,6 +14,17 @@ public interface IBackendInvoker
         CancellationToken cancellationToken);
 }
 
+/// <summary>可选能力：云端 Provider 的 multipart 表单转发（当前用于 /v1/audio/transcriptions）。</summary>
+public interface IMultipartBackendInvoker
+{
+    Task<BackendResponse> InvokeMultipartAsync(
+        AliasRecord alias,
+        string endpoint,
+        byte[] multipartBody,
+        string contentType,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>后端成功响应：非流式给完整字节，流式给可读流（调用方负责 Dispose 释放上游响应）。</summary>
 public sealed class BackendResponse : IAsyncDisposable
 {

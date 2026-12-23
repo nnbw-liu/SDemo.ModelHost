@@ -24,8 +24,18 @@
   - `--verify-models` 校验本地模型/mmproj 存在性并输出 sha256
 - 单测：24/24 通过（新增云端 TTS 确认头/转发/审计、本地 TTS 501）。
 
+## 云端 ASR 转发与形状适配（2026-12-23 追加）
+
+- Provider 增加 `kind`：`openai-compatible`（默认）/`deepseek-asr`/`volc-asr`；CLI `--add-cloud-alias --provider-kind ...`。
+- `/v1/audio/transcriptions` 云端别名（`capability=asr`）：
+  - 必须带 `X-SDemo-Cloud-Consent: confirmed`；缺头 403。
+  - `openai-compatible`：ModelHost 重组 multipart（`file` + 上游 `model` + `response_format=verbose_json` + language/prompt）POST 到 `{baseUrl}/audio/transcriptions`，把响应归一化为请求的 `json`/`text`/`verbose_json`。
+  - `deepseek-asr`：只发 `file` 到 `{baseUrl}/v1/tools/asr`（baseUrl 已含 `/v1` 则 `/tools/asr`），解析 `{request_id,text,duration_ms}` 归一化为单一 segment + duration；language 取请求 hint/unknown。
+  - `volc-asr` 返回 501（WebSocket 形状待接）。
+- 单测：**26/26 通过**（新增 OpenAI 兼容云端 ASR 确认头/转发/归一化/审计；DeepSeek ASR 形状归一化）。
+
 ## 仍待做
 
 - 本地 TTS 引擎与 `speech` 本地别名模式。
 - 管理 Web UI / 模型仓 / 权重清单下载。
-- 云端 ASR 转发与非 OpenAI 形状适配（`deepseek-asr`/`volc-asr`）。
+- `volc-asr` WebSocket 形状适配。

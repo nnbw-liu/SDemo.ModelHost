@@ -15,7 +15,7 @@
 - `POST /v1/chat/completions`（本地 llama.cpp + 云端 OpenAI 兼容转发；支持 SSE 透传）
 - `POST /v1/embeddings`（本地 embedding 模式 / 云端 OpenAI 兼容转发）
 - `POST /v1/ext/rerank`（Cohere/vLLM 形状；本地 llama.cpp `--reranking` / 云端转发；按分数降序、`top_n`、`return_documents`）
-- `POST /v1/audio/transcriptions`（multipart；本地 Qwen3-ASR：llama.cpp + `--mmproj` / `input_audio`；支持 `json` / `text` / `verbose_json`）
+- `POST /v1/audio/transcriptions`（multipart；本地 Qwen3-ASR：llama.cpp + `--mmproj` / `input_audio`；云端：OpenAI 兼容转发 / `deepseek-asr` 形状归一化；支持 `json` / `text` / `verbose_json`）
 - `POST /v1/ext/asr/stream`（NDJSON 实时转写：16k 单声道 s16le PCM 分片进、`partial` 整句修订 + `stableText` + `final` 出；同句随上下文不断重转覆盖）
 - `/v1/ext/jobs` 异步任务（长音频按静音切 8–30s 窗口逐段转写带进度/取消；chat.completions 异步生成；幂等键、appId 隔离、终态保留 24h）
 - `POST /v1/audio/speech`（TTS：云端 OpenAI 兼容 speech 别名转发，强制确认头；本地 TTS 暂 501）
@@ -24,7 +24,7 @@
 - 云端别名强制 `X-SDemo-Cloud-Consent: confirmed`，失败不静默回退
 - 密钥 DPAPI（CurrentUser）加密到 `%LOCALAPPDATA%\SDemo\ModelHost\secrets.dat`
 - 运行期文件 `%LOCALAPPDATA%\SDemo\Hub\apps\sdemo.modelhost.json`（hub-app schema + `apiBase`/`tokenDirectory`/`modelHostProtocolVersion`）
-- 云端 ASR 非 OpenAI 形状适配、本地 TTS、管理 Web UI/模型仓下载暂未实现
+- `volc-asr` 形状、本地 TTS、管理 Web UI/模型仓下载暂未实现
 - 管理 CLI：`--list-audit [N]`、`--usage [days]`、`--list-jobs`、`--verify-models`（本地模型/mmproj 存在性 + sha256）
 
 ## 构建与测试

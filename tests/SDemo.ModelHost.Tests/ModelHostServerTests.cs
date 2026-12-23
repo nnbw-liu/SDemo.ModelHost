@@ -305,6 +305,80 @@ public sealed class ModelHostServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CloudAsr_OpenAiCompatibleForwardsMultipartAndNormalizes()
+    {
+        _store.UpsertProvider(new ProviderInput("asr-provider", "asr", "https://example.invalid/v1", "provider:asr", ["asr"], true, 30));
+        _store.UpsertCloudAlias(new CloudAliasInput(
+            "asr.cloud", "asr-provider", "whisper-1", [ModelHostConstants.CapabilityAsr],
+            ["sdemo.agent"], "cloud asr", 30));
+        _cloud.MultipartResponder = (_, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes(
+            """{"text":"hello","language":"en","duration":1.0,"segments":[{"id":0,"start":0,"end":1,"text":"hello"}]}"""));
+
+        var wav = MakeWav(16000, 16000, 1, 16);
+        using var missingRequest = new HttpRequestMessage(HttpMethod.Post, "/v1/audio/transcriptions")
+        {
+            Content = BuildTranscriptionMultipart("asr.cloud", wav, "json", "en"),
+        };
+        missingRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        var missing = await _http.SendAsync(missingRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, missing.StatusCode);
+        Assert.Equal(ModelHostErrorCodes.ConsentRequired, await ErrorCode(missing));
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/audio/transcriptions")
+        {
+            Content = BuildTranscriptionMultipart("asr.cloud", wav, "verbose_json", "en"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        request.Headers.Add(ModelHostConstants.CloudConsentHeader, ModelHostConstants.CloudConsentConfirmed);
+        var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("hello", doc.RootElement.GetProperty("text").GetString());
+        Assert.Equal("en", doc.RootElement.GetProperty("language").GetString());
+        Assert.Equal(1.0, doc.RootElement.GetProperty("duration").GetDouble(), 2);
+        Assert.Single(doc.RootElement.GetProperty("segments").EnumerateArray());
+
+        Assert.Single(_cloud.MultipartCalls);
+        Assert.Equal("audio/transcriptions", _cloud.MultipartCalls[0].Endpoint);
+        Assert.Contains("name=\"model\"", _cloud.MultipartCalls[0].Body);
+        Assert.Contains("whisper-1", _cloud.MultipartCalls[0].Body);
+        var audit = _store.ListAudit().First();
+        Assert.True(audit.IsCloud);
+        Assert.True(audit.Consent);
+        Assert.Equal(1.0, audit.AudioSeconds!.Value, 2);
+    }
+
+    [Fact]
+    public async Task CloudAsr_DeepSeekShape_NormalizesTextAndDuration()
+    {
+        _store.UpsertProvider(new ProviderInput(
+            "deepseek-asr", "deepseek", "https://api.example.invalid", "provider:deepseek", ["asr"], true, 30,
+            ModelHostProviderKinds.DeepSeekAsr));
+        _store.UpsertCloudAlias(new CloudAliasInput(
+            "asr.deepseek", "deepseek-asr", "deepseek-asr", [ModelHostConstants.CapabilityAsr],
+            ["sdemo.agent"], "deepseek asr", 30));
+        _cloud.MultipartResponder = (_, _, _, _) => BackendResponse.FromBytes(Encoding.UTF8.GetBytes(
+            """{"request_id":"r1","text":"你好","duration_ms":1200}"""));
+
+        var wav = MakeWav(16000, 16000, 1, 16);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/audio/transcriptions")
+        {
+            Content = BuildTranscriptionMultipart("asr.deepseek", wav, "verbose_json", "zh"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+        request.Headers.Add(ModelHostConstants.CloudConsentHeader, ModelHostConstants.CloudConsentConfirmed);
+        var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("你好", doc.RootElement.GetProperty("text").GetString());
+        Assert.Equal("zh", doc.RootElement.GetProperty("language").GetString());
+        Assert.Equal(1.2, doc.RootElement.GetProperty("duration").GetDouble(), 2);
+        Assert.Equal(1.2, doc.RootElement.GetProperty("segments")[0].GetProperty("end").GetDouble(), 2);
+        Assert.Equal("v1/tools/asr", _cloud.MultipartCalls[0].Endpoint);
+        Assert.DoesNotContain("name=\"model\"", _cloud.MultipartCalls[0].Body);
+    }
+
+    [Fact]
     public async Task Speech_CloudForwardsAudio_AndRequiresConsent()
     {
         _store.UpsertProvider(new ProviderInput("speech-provider", "speech", "https://example.invalid/v1", "provider:speech", ["speech"], true, 30));
@@ -747,11 +821,27 @@ public sealed class ModelHostServerTests : IAsyncLifetime
         return doc.RootElement.GetProperty("error").GetProperty("code").GetString();
     }
 
-    private sealed class FakeBackend : IBackendInvoker
+    private sealed class FakeBackend : IBackendInvoker, IMultipartBackendInvoker
     {
         public List<(AliasRecord Alias, string Endpoint, string Body, bool Stream)> Calls { get; } = [];
 
+        public List<(AliasRecord Alias, string Endpoint, string Body, string ContentType)> MultipartCalls { get; } = [];
+
         public Func<AliasRecord, string, string, bool, BackendResponse> Responder { get; set; } = null!;
+
+        public Func<AliasRecord, string, string, string, BackendResponse> MultipartResponder { get; set; } = null!;
+
+        public Task<BackendResponse> InvokeMultipartAsync(
+            AliasRecord alias,
+            string endpoint,
+            byte[] multipartBody,
+            string contentType,
+            CancellationToken cancellationToken)
+        {
+            var body = Encoding.UTF8.GetString(multipartBody);
+            MultipartCalls.Add((alias, endpoint, body, contentType));
+            return Task.FromResult(MultipartResponder(alias, endpoint, body, contentType));
+        }
 
         public Task<BackendResponse> InvokeAsync(
             AliasRecord alias,

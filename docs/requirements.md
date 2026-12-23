@@ -30,7 +30,8 @@
 | MH-17 | 审计补充 `audio_seconds`；ASR/rerank/embedding 均记 token/音频秒数与字节数，不记正文/音频 | ✅ |
 | MH-14 | 应用侧客户端 `SDemo.ModelHost.Client` 与 Planner/KB/Meeting/Agent 接入 | ⬜ 进行中 |
 | MH-18 | 本地 ASR 支持 whisper.cpp 后端（当前仅 Qwen3-ASR via llama.cpp） | ⬜ |
-| MH-19 | 云端 ASR 转发 / 非 OpenAI 形状适配（`deepseek-asr`、`volc-asr`） | ⬜ M2 |
+| MH-19 | 云端 ASR 转发：OpenAI 兼容 multipart 转发 + `deepseek-asr` 形状归一化 | ✅ |
+| MH-19b | `volc-asr` WebSocket 形状适配 | ⬜ |
 | MH-20 | `/v1/ext/jobs` 异步长任务（audio.transcription / chat.completions；取消、幂等键、24h 保留、进度、appId 隔离） | ✅ |
 | MH-21 | TTS `/v1/audio/speech`：云端 OpenAI 兼容 speech 别名转发（需确认头）；本地 TTS 返回 501 | ✅（云端转发） |
 | MH-22 | 管理面 CLI：`--list-audit`、`--usage`、`--list-jobs`、`--verify-models`（sha256）；权重清单/下载、可视化管理 UI | 🚧 部分（CLI 已做） |

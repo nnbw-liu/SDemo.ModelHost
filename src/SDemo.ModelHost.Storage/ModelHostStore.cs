@@ -90,15 +90,24 @@ public sealed partial class ModelHostStore
             throw ModelHostException.BadRequest("provider 需要 id 与 baseUrl。");
         }
 
+        var kind = string.IsNullOrWhiteSpace(input.Kind)
+            ? ModelHostProviderKinds.OpenAiCompatible
+            : input.Kind.Trim().ToLowerInvariant();
+        if (!ModelHostProviderKinds.All.Contains(kind, StringComparer.Ordinal))
+        {
+            throw ModelHostException.BadRequest($"未知 provider kind：{input.Kind}");
+        }
+
         using var connection = _database.Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO provider(id, display_name, base_url, api_key_secret, kind, enabled, timeout_seconds, created_at)
-            VALUES ($id, $name, $url, $secret, 'openai-compatible', $enabled, $timeout, $created)
+            VALUES ($id, $name, $url, $secret, $kind, $enabled, $timeout, $created)
             ON CONFLICT(id) DO UPDATE SET
                 display_name = excluded.display_name,
                 base_url = excluded.base_url,
                 api_key_secret = excluded.api_key_secret,
+                kind = excluded.kind,
                 enabled = excluded.enabled,
                 timeout_seconds = excluded.timeout_seconds;
             """;
@@ -106,6 +115,7 @@ public sealed partial class ModelHostStore
         command.Parameters.AddWithValue("$name", string.IsNullOrWhiteSpace(input.DisplayName) ? input.Id : input.DisplayName);
         command.Parameters.AddWithValue("$url", input.BaseUrl.TrimEnd('/'));
         command.Parameters.AddWithValue("$secret", (object?)input.ApiKeySecretName ?? DBNull.Value);
+        command.Parameters.AddWithValue("$kind", kind);
         command.Parameters.AddWithValue("$enabled", input.Enabled ? 1 : 0);
         command.Parameters.AddWithValue("$timeout", Math.Clamp(input.TimeoutSeconds, 1, 3600));
         command.Parameters.AddWithValue("$created", DateTimeOffset.UtcNow.ToUnixTimeSeconds());

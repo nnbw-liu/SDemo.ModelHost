@@ -103,6 +103,9 @@ if (options.AddCloudAlias is { Length: > 0 } cloudAliasId)
         secrets.SetSecret(secretName, options.ApiKey!);
     }
 
+    var providerKind = string.IsNullOrWhiteSpace(options.ProviderKind)
+        ? ModelHostProviderKinds.OpenAiCompatible
+        : options.ProviderKind.Trim().ToLowerInvariant();
     store.UpsertProvider(new ProviderInput(
         providerId,
         providerId,
@@ -110,7 +113,8 @@ if (options.AddCloudAlias is { Length: > 0 } cloudAliasId)
         secretName,
         capabilities,
         true,
-        options.TimeoutSeconds));
+        options.TimeoutSeconds,
+        providerKind));
     store.UpsertCloudAlias(new CloudAliasInput(
         cloudAliasId,
         providerId,
@@ -340,6 +344,8 @@ internal sealed class HostOptions
 
     public string? ProviderId { get; private set; }
 
+    public string? ProviderKind { get; private set; }
+
     public string? BaseUrl { get; private set; }
 
     public string? ApiKey { get; private set; }
@@ -458,6 +464,9 @@ internal sealed class HostOptions
                 case "--provider-id":
                     options.ProviderId = Next();
                     break;
+                case "--provider-kind":
+                    options.ProviderKind = Next();
+                    break;
                 case "--base-url":
                     options.BaseUrl = Next();
                     break;
@@ -495,6 +504,7 @@ internal sealed class HostOptions
                   [--capabilities chat,embedding,rerank,asr] [--apps sdemo.agent,...] [--description ...] [--timeout 120]
               SDemo.ModelHost --add-cloud-alias <alias> --base-url <https://.../v1>
                   --upstream-model <真实模型名> [--provider-id <id>] [--api-key <key>]
+                  [--provider-kind openai-compatible|deepseek-asr|volc-asr]
                   [--capabilities chat] [--apps ...] [--timeout 60]
               SDemo.ModelHost --remove-alias <alias>
               SDemo.ModelHost --list-aliases

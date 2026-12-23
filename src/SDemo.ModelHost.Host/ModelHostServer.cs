@@ -709,6 +709,12 @@ public sealed partial class ModelHostServer : IDisposable
         call.UpstreamModel = call.IsCloud
             ? alias.UpstreamModel ?? alias.Id
             : Path.GetFileName(alias.LocalModelPath) ?? alias.Id;
+        var wav = WavFormat.Parse(filePart.Data);
+        call.AudioSeconds = Math.Round(wav.DurationSeconds, 3);
+        var prompt = Field("prompt");
+        var language = Field("language");
+        var responseFormat = (Field("response_format") ?? "json").Trim().ToLowerInvariant();
+
         if (call.IsCloud)
         {
             if (!call.Consent)
@@ -716,14 +722,9 @@ public sealed partial class ModelHostServer : IDisposable
                 throw ModelHostException.ConsentRequired("调用云端别名需要显式确认头 X-SDemo-Cloud-Consent: confirmed。");
             }
 
-            throw ModelHostException.NotImplemented("云端音频转写转发尚未实现。");
+            await HandleCloudAsrAsync(response, call, alias, filePart, wav, language, prompt, responseFormat).ConfigureAwait(false);
+            return;
         }
-
-        var wav = WavFormat.Parse(filePart.Data);
-        call.AudioSeconds = Math.Round(wav.DurationSeconds, 3);
-        var prompt = Field("prompt");
-        var language = Field("language");
-        var responseFormat = (Field("response_format") ?? "json").Trim().ToLowerInvariant();
 
         var audioBase64 = Convert.ToBase64String(filePart.Data);
         var chatPayload = new JsonObject
@@ -1141,6 +1142,162 @@ public sealed partial class ModelHostServer : IDisposable
         public static StreamItem Finished { get; } = new(null, true);
 
         public static StreamItem Audio(byte[] pcm) => new(pcm, false);
+    }
+
+    private async Task HandleCloudAsrAsync(
+        HttpListenerResponse response,
+        CallContext call,
+        AliasRecord alias,
+        MultipartPart filePart,
+        WavInfo wav,
+        string? language,
+        string? prompt,
+        string responseFormat)
+    {
+        if (responseFormat is not ("json" or "verbose_json" or "text"))
+        {
+            throw ModelHostException.Unsupported($"不支持的 response_format：{responseFormat}");
+        }
+
+        var provider = string.IsNullOrWhiteSpace(alias.ProviderId) ? null : _service.Store.GetProvider(alias.ProviderId!);
+        if (provider is null || !provider.Enabled)
+        {
+            throw ModelHostException.BackendUnavailable("云端 Provider 未配置或已停用。");
+        }
+
+        if (_cloudBackend is not IMultipartBackendInvoker multipartInvoker)
+        {
+            throw ModelHostException.BackendUnavailable("当前云端后端不支持 multipart 转发。");
+        }
+
+        var boundary = "----sdemoModelHost" + Guid.NewGuid().ToString("N");
+        string endpoint;
+        byte[] body;
+        var isDeepSeek = string.Equals(provider.Kind, ModelHostProviderKinds.DeepSeekAsr, StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(provider.Kind, ModelHostProviderKinds.VolcAsr, StringComparison.OrdinalIgnoreCase))
+        {
+            throw ModelHostException.NotImplemented("volc-asr 形状尚未实现。");
+        }
+        else if (isDeepSeek)
+        {
+            endpoint = provider.BaseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? "tools/asr" : "v1/tools/asr";
+            body = MultipartFormWriter.Build(boundary,
+                ("file", filePart.FileName ?? "audio.wav", filePart.ContentType ?? "audio/wav", filePart.Data));
+        }
+        else
+        {
+            endpoint = "audio/transcriptions";
+            var parts = new List<(string, string?, string?, byte[])>
+            {
+                ("file", filePart.FileName ?? "audio.wav", filePart.ContentType ?? "audio/wav", filePart.Data),
+                ("model", null, null, Encoding.UTF8.GetBytes(alias.UpstreamModel ?? alias.Id)),
+                ("response_format", null, null, Encoding.UTF8.GetBytes("verbose_json")),
+            };
+            if (!string.IsNullOrWhiteSpace(language)) parts.Add(("language", null, null, Encoding.UTF8.GetBytes(language!)));
+            if (!string.IsNullOrWhiteSpace(prompt)) parts.Add(("prompt", null, null, Encoding.UTF8.GetBytes(prompt!)));
+            body = MultipartFormWriter.Build(boundary, parts.ToArray());
+        }
+
+        await using var backendResponse = await multipartInvoker.InvokeMultipartAsync(
+            alias,
+            endpoint,
+            body,
+            $"multipart/form-data; boundary={boundary}",
+            CancellationToken.None).ConfigureAwait(false);
+        var bytes = backendResponse.Buffer ?? [];
+        call.BytesOut = bytes.Length;
+        ParseUsage(bytes, call);
+
+        string text;
+        string? detectedLanguage = null;
+        double duration = wav.DurationSeconds;
+        var segments = new JsonArray();
+        try
+        {
+            using var document = JsonDocument.Parse(bytes);
+            var root = document.RootElement;
+            text = root.TryGetProperty("text", out var textElement) ? textElement.GetString() ?? string.Empty : string.Empty;
+            if (isDeepSeek)
+            {
+                if (root.TryGetProperty("duration_ms", out var durationMs) && durationMs.TryGetDouble(out var ms))
+                {
+                    duration = ms / 1000.0;
+                }
+
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    segments.Add(new JsonObject
+                    {
+                        ["id"] = 0,
+                        ["start"] = 0.0,
+                        ["end"] = Math.Round(duration, 3),
+                        ["text"] = text,
+                    });
+                }
+            }
+            else
+            {
+                detectedLanguage = root.TryGetProperty("language", out var langElement) ? langElement.GetString() : null;
+                if (root.TryGetProperty("duration", out var durationElement) && durationElement.TryGetDouble(out var d))
+                {
+                    duration = d;
+                }
+
+                if (root.TryGetProperty("segments", out var segs) && segs.ValueKind == JsonValueKind.Array)
+                {
+                    var index = 0;
+                    foreach (var seg in segs.EnumerateArray())
+                    {
+                        if (seg.ValueKind != JsonValueKind.Object) continue;
+                        var segText = seg.TryGetProperty("text", out var st) ? st.GetString() ?? string.Empty : string.Empty;
+                        var start = seg.TryGetProperty("start", out var s) && s.TryGetDouble(out var sv) ? sv : 0;
+                        var end = seg.TryGetProperty("end", out var e) && e.TryGetDouble(out var ev) ? ev : duration;
+                        segments.Add(new JsonObject
+                        {
+                            ["id"] = index++,
+                            ["start"] = Math.Round(start, 3),
+                            ["end"] = Math.Round(end, 3),
+                            ["text"] = segText,
+                        });
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            throw ModelHostException.BackendError("云端转写响应不是合法 JSON。");
+        }
+
+        var resolvedLanguage = AsrTextParser.NormalizeLanguage(detectedLanguage)
+                               ?? AsrTextParser.NormalizeLanguage(language)
+                               ?? "unknown";
+        call.AudioSeconds = Math.Round(duration, 3);
+        if (responseFormat == "text")
+        {
+            var textBytes = Encoding.UTF8.GetBytes(text);
+            response.StatusCode = 200;
+            response.ContentType = "text/plain; charset=utf-8";
+            response.ContentLength64 = textBytes.Length;
+            await response.OutputStream.WriteAsync(textBytes).ConfigureAwait(false);
+            response.Close();
+            return;
+        }
+
+        var payload = new JsonObject { ["text"] = text };
+        if (responseFormat == "verbose_json")
+        {
+            payload["task"] = "transcribe";
+            payload["language"] = resolvedLanguage;
+            payload["duration"] = Math.Round(duration, 3);
+            payload["segments"] = segments;
+        }
+
+        var responseBytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
+        response.StatusCode = 200;
+        response.ContentType = "application/json; charset=utf-8";
+        response.ContentLength64 = responseBytes.Length;
+        await response.OutputStream.WriteAsync(responseBytes).ConfigureAwait(false);
+        response.Close();
     }
 
     private static string? ReadString(JsonObject root, string name)
